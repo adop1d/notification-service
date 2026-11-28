@@ -189,3 +189,12 @@ With multiple developers:
 - [X] T042 Make Temporal server operational in `docker-compose.yml`: use `temporalio/server:latest` with build local, config.yaml mounted, entrypoint with schema init per FR-001 (partial — needs runtime validation)
 - [X] T043 Roll back the `notifications` row insert if Temporal workflow start fails in `NotificationVerticle.scheduleNotification` so no non-durable orphan schedule remains per FR-001, FR-006 (partial)
 - [X] T044 Wire `RetryWithBackoffActivity.retryWithBackoff()` into the retry loop or remove the unused always-false simulation so retry behavior is real and consistent (unrequested)
+
+## Phase 9: Convergence (post-/speckit.converge)
+
+- [ ] T045 [P] [US1] Fix Temporal server in Docker: `temporalio/server:latest` ignores env vars; config.yaml must be mounted via volume with `entrypoint: ["temporal-server", "--config-file", "/etc/temporal/config.yaml"]` per FR-001, FR-008 (missing)
+- [ ] T046 [P] [US1] Automate Temporal schema initialization: `temporal-setup` service creates `schema_version` table in PostgreSQL before Temporal server starts per FR-001, SC-002 (missing)
+- [ ] T047 [P] [US4] Implement frontend in React 19 + JavaScript (no TypeScript): schedule form, notification list, WebSocket client, cancel button per FR-001, FR-002, FR-003, FR-004 (missing)
+- [ ] T048 [P] [US4] Integrate Redis pub/sub fallback for WebSocket connection tracking when user reconnects per FR-004, SC-004 (missing)
+- [ ] T049 [P] [US1] Verify end-to-end: `docker compose up -d` + `mvn test` — schedule → Temporal workflow → delivery at scheduledAt → WebSocket push → persist `delivered` (missing)
+- [ ] T050 [P] [US1] Verify observability end-to-end: structured JSON logging + Prometheus metrics for delivery lifecycle events per Phase 7 polish (missing)
