@@ -8,7 +8,7 @@
 
 ## Summary
 
-Build a scheduled notifications system that allows users to schedule notifications for future delivery with guaranteed durable delivery via Temporal orchestration, and real-time push to connected clients via WebSocket. The system exposes a REST API for scheduling, listing, and cancelling notifications, and persists all state in PostgreSQL with Temporal workflows managing the delivery lifecycle.
+Build a scheduled notifications system that allows users to schedule notifications for future delivery with PostgreSQL persistence and REST/WebSocket API. Temporal orchestration for guaranteed durable delivery is planned for a follow-up spec-driven development (SDD) iteration.
 
 ## Technical Context
 

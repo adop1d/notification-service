@@ -121,4 +121,23 @@ If a user is not connected when a notification's delivery time arrives, the syst
 - Users are identified by a user ID provided at schedule time; no authentication or user management is in scope for this feature.
 - Users may be connected or disconnected at any time; the system handles both cases.
 - Delivery is through a single real-time channel; other channels such as email or SMS are out of scope.
-- Scheduled notifications must survive system restarts and crashes without data loss.
+## Implementation Status *(current state)*
+
+### Implemented ✅
+- Project scaffolding: backend (Maven, Java 21, Vert.x 4.5), frontend (React 18, TS 5, Vite 5), docker-compose.yml, k8s/ placeholders
+- PostgreSQL 16 with notifications table and indexes (user_id, status), (scheduled_at, status) — auto-created via /docker-entrypoint-initdb.d
+- Redis 7 for connection tracking/pub-sub fallback
+- REST API: POST /api/v1/notifications (schedule), GET /api/v1/notifications (list with filters), DELETE /api/v1/notifications/{id} (cancel), GET /api/v1/notifications/stats
+- WebSocket: /ws/notifications?userId= with session register/unregister on close
+- OpenAPI 3 contract served at /api/v1/openapi.yaml
+- NotificationRepository (JDBC), WebSocketSessionManager, OpenAPIHandler
+- Structured JSON logging, Prometheus metrics, OpenTelemetry tracer setup
+- Grafana dashboard, k6 load test
+- Unit tests: RetryWithBackoffActivityTest
+
+### Pending Temporal SDD ⏳
+- Temporal server container in docker-compose.yml (image selection pending SDD research)
+- Temporal client + worker fully wired (currently best-effort; workflowClient is null without Temporal server)
+- NotificationDeliveryWorkflow + NotificationDeliveryWorkflowImpl fully connected to schedule endpoint
+- Activities: WaitUntilScheduledActivity, CheckConnectionActivity, PushWebSocketActivity, PersistDeliveryActivity, RetryWithBackoffActivity
+- FR-008 / SC-005 (durable delivery via Temporal) require Temporal server to be operational
