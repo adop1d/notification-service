@@ -1,0 +1,73 @@
+{
+  "id": null,
+  "title": "Scheduled Notifications",
+  "uid": "notifications",
+  "timezone": "browser",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Notifications per hour",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum(rate(notifications_total[1h]))",
+          "format": "time_series",
+          "instant": false,
+          "legendFormat": "{{status}}"
+        }
+      ],
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}
+    },
+    {
+      "id": 2,
+      "title": "Success / failure rate",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum(rate(notifications_total{status=\"delivered\"}[5m])) / sum(rate(notifications_total[5m]))",
+          "format": "time_series",
+          "instant": false,
+          "legendFormat": "delivery success rate"
+        }
+      ],
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8}
+    },
+    {
+      "id": 3,
+      "title": "Active WebSocket connections",
+      "type": "gauge",
+      "targets": [
+        {
+          "expr": "websocket_connections_active",
+          "format": "time_series",
+          "instant": false,
+          "legendFormat": "active connections"
+        }
+      ],
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8}
+    },
+    {
+      "id": 4,
+      "title": "p95 delivery latency",
+      "type": "graph",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, rate(notification_delivery_latency_seconds_bucket[5m]))",
+          "format": "time_series",
+          "instant": false,
+          "legendFormat": "p95 latency"
+        }
+      ],
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8}
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  }
+}

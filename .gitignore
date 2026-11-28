@@ -1,0 +1,52 @@
+# Universal
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+*~
+.vscode/
+.idea/
+
+# Java / Gradle
+*.class
+*.jar
+*.war
+*.ear
+*.gradle/
+build/
+target/
+out/
+*.rs.bk
+*.rlib
+*.prof*
+*.log
+.env*
+
+# Node.js / TypeScript / Vite
+node_modules/
+dist/
+build/
+*.log
+.env*
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# Docker
+node_modules/
+.git/
+Dockerfile*
+.dockerignore
+*.log*
+.env*
+coverage/
+
+# Temporal / local dev
+*.db
+*.db-journal
+
+# omp / spec-kit local state (machine-local, not shared)
+.omp/
+.specify/feature.json
+.specify/integrations/packages/
+.specify/integrations/packages.json

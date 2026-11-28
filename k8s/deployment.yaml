@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notifications-backend
+  labels:
+    app: notifications-backend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notifications-backend
+  template:
+    metadata:
+      labels:
+        app: notifications-backend
+    spec:
+      containers:
+        - name: backend
+          image: notifications/backend:1.0.0
+          ports:
+            - containerPort: 8080
+          env:
+            - name: TEMPORAL_ADDRESS
+              value: "temporal:7233"
+            - name: POSTGRES_URL
+              value: "jdbc:postgresql://postgres:5432/notifications"
