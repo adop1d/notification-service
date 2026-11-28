@@ -26,6 +26,30 @@ services:
       timeout: 5s
       retries: 10
 
+  temporal:
+    image: temporalio/server:latest
+    ports:
+      - "7233:7233"
+    volumes:
+      - ./temporal/config.yaml:/config/config.yaml:ro
+    entrypoint: ["temporal-server", "--config-file", "/config/config.yaml"]
+    command: ["start"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  temporal_ui:
+    image: temporalio/ui:latest
+    ports:
+      - "8082:8082"
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+    depends_on:
+      temporal:
+        condition: service_started
+    restart: unless-stopped
+
   backend:
     build:
       context: ./backend
@@ -34,7 +58,7 @@ services:
       - "8080:8080"
       - "8081:8081"
     environment:
-      TEMPORAL_ADDRESS: localhost:7233
+      TEMPORAL_ADDRESS: temporal:7233
       POSTGRES_URL: jdbc:postgresql://postgres:5432/notifications
       POSTGRES_USER: notifications
       POSTGRES_PASSWORD: notifications
@@ -46,6 +70,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      temporal:
+        condition: service_started
     restart: unless-stopped
 
 volumes:

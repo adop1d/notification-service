@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-27
 
-**Status**: Draft
+**Status**: In Progress
 
 **Input**: User description: scheduled notifications system with real-time delivery and durable orchestration
 
@@ -13,6 +13,8 @@
 ### Session 2026-11-27
 
 - Q: What should the system do when a user schedules a notification with a delivery time that is already in the past? → A: Reject the request with an error message
+- Q: Frontend stack? → A: React 19 + JavaScript (no TypeScript), Vite + Vitest
+- Q: Which agent skills guide the backend/Temporal architecture? → A: `vertx-expert`, `temporal-developer`, `temporal-workflow-design-critic` (in `~/.agents/skills/`)
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -82,10 +84,11 @@ If a user is not connected when a notification's delivery time arrives, the syst
 1. **Given** the user is not connected at delivery time, **When** the user reconnects before max attempts are exhausted, **Then** the user receives the delayed notification.
 2. **Given** maximum delivery attempts are exhausted without the user connecting, **Then** the notification is marked as failed and no further delivery attempts are made.
 
-## Edge Cases
+## Edge Cases *(mandatory)*
 
 - **Concurrent cancel vs delivery**: If a cancel request and a delivery attempt race for the same notification, cancellation takes precedence. A cancelled notification must never be delivered, even if a delivery attempt is already in flight.
 - **Restart with pending notifications**: On system restart, the scheduler must resume pending notifications from PostgreSQL (status `sending` or `scheduled` with `delivered_at` null) and continue their delivery/retry lifecycle without data loss.
+- **Temporal server unavailable at schedule time**: Schedule requests must fail fast with a clear error rather than silently creating a non-durable notification.
 
 ## Requirements *(mandatory)*
 
@@ -103,7 +106,8 @@ If a user is not connected when a notification's delivery time arrives, the syst
 
 ### Key Entities *(include if feature involves data)*
 
-- **Notification**: A message scheduled for delivery to a user at a specific time, with attributes including user, title, body, scheduled delivery time, channel, current status, delivery attempt count, and delivery timestamp.
+- **Notification**: A message scheduled for delivery to a user at a specific time, with attributes including user, title, body, scheduled delivery time, channel, current status, delivery attempt count, maximum attempts, delivery timestamp, and temporal workflow id.
+- **Workflow Execution**: The Temporal-durable orchestration state that ties a notification to its delivery lifecycle (identified by `temporal_workflow_id`), ensuring it resumes after restarts without data loss.
 - **Delivery Status**: The lifecycle state of a notification, including scheduled, sending, delivered, failed, and cancelled.
 
 ## Success Criteria *(mandatory)*
@@ -121,23 +125,47 @@ If a user is not connected when a notification's delivery time arrives, the syst
 - Users are identified by a user ID provided at schedule time; no authentication or user management is in scope for this feature.
 - Users may be connected or disconnected at any time; the system handles both cases.
 - Delivery is through a single real-time channel; other channels such as email or SMS are out of scope.
+
 ## Implementation Status *(current state)*
 
 ### Implemented ✅
-- Project scaffolding: backend (Maven, Java 21, Vert.x 4.5), frontend (React 18, TS 5, Vite 5), docker-compose.yml, k8s/ placeholders
-- PostgreSQL 16 with notifications table and indexes (user_id, status), (scheduled_at, status) — auto-created via /docker-entrypoint-initdb.d
+
+- Project scaffolding: backend (Maven, Java 21, Vert.x 4.5.11), frontend package.json (React 19 + JS planned), docker-compose.yml, k8s/ placeholders
+- PostgreSQL 16 with notifications table and indexes `(user_id, status)`, `(scheduled_at, status)` — auto-created via `/docker-entrypoint-initdb.d`
 - Redis 7 for connection tracking/pub-sub fallback
-- REST API: POST /api/v1/notifications (schedule), GET /api/v1/notifications (list with filters), DELETE /api/v1/notifications/{id} (cancel), GET /api/v1/notifications/stats
-- WebSocket: /ws/notifications?userId= with session register/unregister on close
-- OpenAPI 3 contract served at /api/v1/openapi.yaml
-- NotificationRepository (JDBC), WebSocketSessionManager, OpenAPIHandler
+- REST API: `POST /api/v1/notifications` (schedule), `GET /api/v1/notifications` (list with filters), `DELETE /api/v1/notifications/{id}` (cancel), `GET /api/v1/notifications/stats`
+- WebSocket: `/ws/notifications?userId=` with session register/unregister on close
+- OpenAPI 3 contract served at `/api/v1/openapi.yaml`
+- `NotificationRepository` (JDBC), `WebSocketSessionManager`, `OpenAPIHandler`
 - Structured JSON logging, Prometheus metrics, OpenTelemetry tracer setup
 - Grafana dashboard, k6 load test
-- Unit tests: RetryWithBackoffActivityTest
+- `MainVerticle`: Vert.x entry point deploying `NotificationVerticle` + Temporal worker on dedicated task-queue (fail-fast if Temporal unavailable)
+- `NotificationDeliveryWorkflow` interface + `NotificationDeliveryWorkflowImpl` with `@SignalMethod cancel()`
+- Activities: `WaitUntilScheduledActivity`, `CheckConnectionActivity`, `PushWebSocketActivity`, `PersistDeliveryActivity`, `RetryWithBackoffActivity` — each implements an `@ActivityInterface`
+- Unit tests: `NotificationDeliveryWorkflowImplTest`, `WaitUntilScheduledActivityTest`, `CheckConnectionActivityTest`, `PushWebSocketActivityTest`, `PersistDeliveryActivityTest`, `RetryWithBackoffActivityTest`
+- Frontend: `package.json` configured (React 19 + JS), but `frontend/src/` is empty — no components yet
 
-### Pending Temporal SDD ⏳
-- Temporal server container in docker-compose.yml (image selection pending SDD research)
-- Temporal client + worker fully wired (currently best-effort; workflowClient is null without Temporal server)
-- NotificationDeliveryWorkflow + NotificationDeliveryWorkflowImpl fully connected to schedule endpoint
-- Activities: WaitUntilScheduledActivity, CheckConnectionActivity, PushWebSocketActivity, PersistDeliveryActivity, RetryWithBackoffActivity
-- FR-008 / SC-005 (durable delivery via Temporal) require Temporal server to be operational
+### Pending ⏳
+
+- **Frontend**: `frontend/src/` is empty — no components, no API client, no WebSocket client, no Vitest tests
+- **Temporal server in Docker**: `temporalio/server:latest` requires `config.yaml` mounted with correct `datastores`/`services` structure and `pluginName: postgres12`; the container was not yet brought up healthy. Schema initialization (`schema_version` table) not yet automated.
+- **End-to-end validation**: `docker compose up -d` + `mvn test` not yet verified end-to-end (schedule → Temporal workflow → delivery at scheduledAt → WebSocket push → persist `delivered`)
+- **Redis**: deployed but not yet used by any activity/workflow
+- **Observability**: metrics/logging implemented but not verified end-to-end
+
+## Agent Skills *(reference for continued work)*
+
+The following skills in `~/.agents/skills/` should be loaded and applied when continuing backend/Temporal fixes and architecture:
+
+- **`vertx-expert`** — Vert.x event loop, verticle deployment, non-blocking I/O patterns
+- **`temporal-developer`** — Temporal workflows, activities, workers, CLI, signals, queries, retries, non-determinism
+- **`temporal-workflow-design-critic`** — Temporal architecture review, production readiness, anti-patterns, risks
+
+These skills guide fixes to `MainVerticle.java`, `NotificationVerticle.java`, the activity implementations, and the `docker-compose.yml` Temporal service configuration.
+
+## Needs / Future *(not yet in specs, to be added)*
+
+- **Frontend stack change**: React 19 + JavaScript (no TypeScript) — `frontend/package.json` must be updated from React 18/TS to React 19/JS
+- **Frontend components**: schedule form, notification list, WebSocket client, cancel button — all to be built in React 19 + JS
+- **Temporal schema initialization**: automate `schema_version` table creation in PostgreSQL before Temporal server starts
+- **End-to-end test**: verify full flow schedule → Temporal → delivery → WebSocket → persist

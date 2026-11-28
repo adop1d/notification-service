@@ -142,7 +142,7 @@ public class NotificationVerticle extends AbstractVerticle {
                         NotificationDeliveryWorkflow.class, options)
                         .run(new NotificationDeliveryInput(
                             id.toString(), req.userId(), scheduledAt,
-                            req.title(), req.body()));
+                            req.title(), req.body(), 5));
                     return Future.succeededFuture();
                 })
                 .onComplete(ar -> {

@@ -8,5 +8,6 @@ public record NotificationDeliveryInput(
     String userId,
     Instant scheduledAt,
     String title,
-    String body
+    String body,
+    int maxAttempts
 ) {}

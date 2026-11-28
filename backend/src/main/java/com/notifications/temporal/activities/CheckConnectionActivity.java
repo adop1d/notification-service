@@ -1,15 +1,20 @@
 package com.notifications.temporal.activities;
 
+import com.notifications.websocket.WebSocketSessionManager;
+
 /**
- * Verifies whether a user currently has an active WebSocket connection.
- * In production this consults WebSocketSessionManager (or Redis pub/sub fallback).
+ * Verifies whether a user currently has an active WebSocket connection
+ * via WebSocketSessionManager (or Redis pub/sub fallback in production).
  */
-public class CheckConnectionActivity {
+public class CheckConnectionActivity implements CheckConnectionActivityIntf {
+
+    private final WebSocketSessionManager sessionManager;
+
+    public CheckConnectionActivity(WebSocketSessionManager sessionManager) {
+        this.sessionManager = sessionManager;
+    }
 
     public boolean checkConnection(String userId) {
-        // Placeholder: in production, query WebSocketSessionManager.isConnected(userId)
-        // or a Redis-backed connection tracker. Defaults to false (offline) so
-        // notifications are retried until the user reconnects.
-        return false;
+        return sessionManager != null && sessionManager.isConnected(userId);
     }
 }

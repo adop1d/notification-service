@@ -1,0 +1,34 @@
+persistence:
+  defaultStore: default
+  visibilityStore: visibility
+  numHistoryShards: 4
+  datastores:
+    default:
+      sql:
+        pluginName: postgres12
+        connectProtocol: tcp
+        connectAddr: postgres:5432
+        user: notifications
+        password: notifications
+        databaseName: notifications
+    visibility:
+      sql:
+        pluginName: postgres12
+        connectProtocol: tcp
+        connectAddr: postgres:5432
+        user: notifications
+        password: notifications
+        databaseName: notifications
+
+dynamicConfigClient:
+  kind: static
+
+services:
+  frontend:
+    rpc:
+      server:
+        host: 0.0.0.0
+        port: 7233
+  history:
+  matching:
+  worker:
