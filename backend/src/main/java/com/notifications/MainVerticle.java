@@ -15,37 +15,47 @@ import io.temporal.worker.Worker;
 import io.temporal.worker.WorkerFactory;
 
 /**
- * Vert.x entry point. Registers the Temporal worker and deploys the
+ * Vert.x entry point. Registers the Temporal worker (best-effort) and deploys the
  * NotificationVerticle which owns the HTTP server (REST + WebSocket).
+ * If Temporal is unavailable, the REST API still starts; scheduling will fail
+ * gracefully until Temporal is reachable.
  */
 public class MainVerticle extends AbstractVerticle {
 
     @Override
     public void start(Promise<Void> startPromise) {
-        String temporalAddress = System.getenv("TEMPORAL_ADDRESS");
-        if (temporalAddress == null || temporalAddress.isBlank()) {
-            temporalAddress = "localhost:7233";
+        // Temporal client + worker (best-effort; do not block API startup)
+        WorkflowClient workflowClient = null;
+        try {
+            String temporalAddress = System.getenv("TEMPORAL_ADDRESS");
+            if (temporalAddress == null || temporalAddress.isBlank()) {
+                temporalAddress = "localhost:7233";
+            }
+
+            WorkflowServiceStubsOptions.Builder stubsOpts =
+                WorkflowServiceStubsOptions.newBuilder().setTarget(temporalAddress);
+            WorkflowServiceStubs serviceStubs = WorkflowServiceStubs.newServiceStubs(stubsOpts.build());
+            workflowClient = WorkflowClient.newInstance(serviceStubs);
+            WorkerFactory workerFactory = WorkerFactory.newInstance(workflowClient);
+
+            Worker workflowWorker = workerFactory.newWorker("notification-delivery-task-queue");
+            workflowWorker.registerWorkflowImplementationTypes(NotificationDeliveryWorkflowImpl.class);
+            workflowWorker.registerActivitiesImplementations(
+                new WaitUntilScheduledActivity(),
+                new CheckConnectionActivity(),
+                new PushWebSocketActivity(),
+                new PersistDeliveryActivity(),
+                new RetryWithBackoffActivity()
+            );
+            workerFactory.start();
+
+            System.out.println("Temporal worker connected to " + temporalAddress);
+        } catch (Exception e) {
+            System.err.println("Temporal unavailable, continuing without it: " + e.getMessage());
+            workflowClient = null;
         }
 
-        // Temporal client + worker
-        WorkflowServiceStubsOptions.Builder stubsOpts =
-            WorkflowServiceStubsOptions.newBuilder().setTarget(temporalAddress);
-        WorkflowServiceStubs serviceStubs = WorkflowServiceStubs.newServiceStubs(stubsOpts.build());
-        WorkflowClient workflowClient = WorkflowClient.newInstance(serviceStubs);
-        WorkerFactory workerFactory = WorkerFactory.newInstance(workflowClient);
-
-        Worker workflowWorker = workerFactory.newWorker("notification-delivery-task-queue");
-        workflowWorker.registerWorkflowImplementationTypes(NotificationDeliveryWorkflowImpl.class);
-        workflowWorker.registerActivitiesImplementations(
-            new WaitUntilScheduledActivity(),
-            new CheckConnectionActivity(),
-            new PushWebSocketActivity(),
-            new PersistDeliveryActivity(),
-            new RetryWithBackoffActivity()
-        );
-        workerFactory.start();
-
-        // Deploy the API verticle (owns the HTTP server)
+        // Deploy the API verticle (owns the HTTP server) regardless of Temporal
         String postgresUrl = System.getenv("POSTGRES_URL");
         String postgresUser = System.getenv("POSTGRES_USER");
         String postgresPassword = System.getenv("POSTGRES_PASSWORD");
@@ -59,7 +69,7 @@ public class MainVerticle extends AbstractVerticle {
         vertx.deployVerticle(apiVerticle, ar -> {
             if (ar.succeeded()) {
                 startPromise.complete();
-                System.out.println("NotificationVerticle deployed");
+                System.out.println("NotificationVerticle HTTP server started");
             } else {
                 startPromise.fail(ar.cause());
             }

@@ -9,6 +9,7 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./backend/src/main/resources/db/migration/DatabaseMigration.sql:/docker-entrypoint-initdb.d/01-init.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U notifications -d notifications"]
       interval: 5s
@@ -25,67 +26,27 @@ services:
       timeout: 5s
       retries: 10
 
-  temporal:
-    image: temporalio/server:1.23.0
-    ports:
-      - "7233:7233"
-    depends_on:
-      - temporal-postgres
-      - temporal-redis
-    command: ["cassandra" ]
-    healthcheck:
-      test: ["CMD", "sh", "-c", "nc -z localhost 7233"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-
-  temporal-postgres:
-    image: postgres:16
-    environment:
-      POSTGRES_USER: temporal
-      POSTGRES_PASSWORD: temporal
-      POSTGRES_DB: temporal
-    ports:
-      - "5433:5432"
-    volumes:
-      - temporal-pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U temporal -d temporal"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  temporal-redis:
-    image: redis:7-alpine
-    ports:
-      - "6380:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
     ports:
       - "8080:8080"
+      - "8081:8081"
     environment:
-      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_ADDRESS: localhost:7233
       POSTGRES_URL: jdbc:postgresql://postgres:5432/notifications
       POSTGRES_USER: notifications
       POSTGRES_PASSWORD: notifications
       REDIS_URL: redis://redis:6379
+      HTTP_PORT: 8080
+      OPENAPI_PORT: 8081
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-      temporal:
-        condition: service_healthy
     restart: unless-stopped
 
 volumes:
   pgdata:
-  temporal-pgdata:
