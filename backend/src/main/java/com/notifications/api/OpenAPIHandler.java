@@ -19,16 +19,7 @@ public class OpenAPIHandler extends AbstractVerticle {
 
     private static final String CONTRACT_PATH_ENV = "OPENAPI_CONTRACT_PATH";
     private static final String DEFAULT_CONTRACT_PATH =
-        "src/main/resources/contracts/openapi.yaml";
-
-    private final String contractPath;
-
-    public OpenAPIHandler() {
-        this.contractPath = System.getenv(CONTRACT_PATH_ENV);
-        if (this.contractPath == null || this.contractPath.isBlank()) {
-            this.contractPath = DEFAULT_CONTRACT_PATH;
-        }
-    }
+        "specs/001-scheduled-notifications/contracts/openapi.yaml";
 
     @Override
     public void start(Promise<Void> startPromise) {

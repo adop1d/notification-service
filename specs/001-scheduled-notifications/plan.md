@@ -81,7 +81,7 @@ backend/
 │   ├── temporal/
 │   ├── persistence/
 │   └── websocket/
-├── build.gradle.kts                         # or pom.xml
+├── pom.xml                         # Maven build file (Java 21, Vert.x 4.5.x, Temporal, PostgreSQL, Redis, OpenTelemetry, Jackson)
 └── Dockerfile
 
 frontend/

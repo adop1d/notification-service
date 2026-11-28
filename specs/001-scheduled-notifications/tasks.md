@@ -9,7 +9,7 @@
 ## Phase 1: Setup (project initialization)
 
 - [X] T001 Create repository root directory structure: backend/src/main/java, backend/src/test/java, frontend/src, k8s/
-- [X] T002 Create backend build file (build.gradle.kts or pom.xml) with Java 21, Vert.x 4.5.x, Temporal Java SDK 1.x, PostgreSQL JDBC, Redis client, OpenTelemetry, Jackson
+- [X] T002 Create backend build file (pom.xml) with Java 21, Vert.x 4.5.x, Temporal Java SDK 1.x, PostgreSQL JDBC, Redis client, OpenTelemetry, Jackson
 - [X] T003 Create frontend package.json with React 18+, TypeScript 5.x, Vite 5+
 - [X] T004 Create docker-compose.yml with PostgreSQL, Redis, Temporal server, and Vert.x backend service
 - [X] T005 Create k8s/ directory with deployment.yaml, service.yaml, ingress.yaml, configmap.yaml, secret.yaml placeholders
