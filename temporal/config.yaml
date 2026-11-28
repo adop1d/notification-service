@@ -6,19 +6,17 @@ persistence:
     default:
       sql:
         pluginName: postgres12
-        connectProtocol: tcp
         connectAddr: postgres:5432
-        user: notifications
-        password: notifications
-        databaseName: notifications
+        connectUser: notifications
+        connectPassword: notifications
+        connectDatabase: notifications
     visibility:
       sql:
         pluginName: postgres12
-        connectProtocol: tcp
         connectAddr: postgres:5432
-        user: notifications
-        password: notifications
-        databaseName: notifications
+        connectUser: notifications
+        connectPassword: notifications
+        connectDatabase: notifications
 
 dynamicConfigClient:
   kind: static

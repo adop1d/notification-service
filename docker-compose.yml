@@ -26,17 +26,30 @@ services:
       timeout: 5s
       retries: 10
 
+  temporal-setup:
+    build:
+      context: ./temporal
+      dockerfile: Dockerfile.setup
+    environment:
+      - PGPASSWORD=notifications
+      - PGHOST=postgres
+      - PGPORT=5432
+      - PGUSER=notifications
+      - PGDATABASE=notifications
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   temporal:
     build:
       context: ./temporal
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.server
     ports:
       - "7233:7233"
-    volumes:
-      - ./temporal/config.yaml:/config/config.yaml:ro
-    entrypoint: ["temporal-server", "--config-file", "/config/config.yaml"]
-    command: ["start"]
     depends_on:
+      temporal-setup:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
     restart: unless-stopped

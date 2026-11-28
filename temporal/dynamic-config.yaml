@@ -1,0 +1,3 @@
+version: 1.0
+
+poll_interval: 5s
