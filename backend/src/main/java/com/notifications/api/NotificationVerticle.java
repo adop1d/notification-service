@@ -138,11 +138,27 @@ public class NotificationVerticle extends AbstractVerticle {
                         .setWorkflowId(temporalWorkflowId)
                         .setTaskQueue("notification-delivery-task-queue")
                         .build();
-                    workflowClient.newWorkflowStub(
-                        NotificationDeliveryWorkflow.class, options)
-                        .run(new NotificationDeliveryInput(
-                            id.toString(), req.userId(), scheduledAt,
-                            req.title(), req.body(), 5));
+                    try {
+                        workflowClient.newWorkflowStub(
+                            NotificationDeliveryWorkflow.class, options)
+                            .run(new NotificationDeliveryInput(
+                                id.toString(), req.userId(), scheduledAt,
+                                req.title(), req.body(), 5));
+                    } catch (Exception e) {
+                        // T043: Temporal workflow start failed — roll back the orphaned schedule row
+                        // so no non-durable schedule remains (FR-001, FR-006).
+                        repository.delete(id)
+                            .onComplete(delAr -> {
+                                if (delAr.succeeded()) {
+                                    System.out.println("Rolled back orphaned notification " + id
+                                        + " after Temporal workflow start failure");
+                                } else {
+                                    System.err.println("Failed to roll back orphaned notification " + id
+                                        + ": " + delAr.cause());
+                                }
+                            });
+                        return Future.failedFuture(e);
+                    }
                     return Future.succeededFuture();
                 })
                 .onComplete(ar -> {

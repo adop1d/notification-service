@@ -134,6 +134,27 @@ public class NotificationRepository {
     }
 
     /**
+     * Delete a notification row (used to roll back an orphaned schedule when
+     * Temporal workflow start fails per T043 / FR-001 / FR-006).
+     * Returns true if a row was deleted.
+     */
+    public Future<Boolean> delete(UUID id) {
+        return Future.fromCompletionStage(
+            CompletableFuture.supplyAsync(() -> {
+                String sql = "DELETE FROM notifications WHERE id = ?";
+                try (Connection conn = connection();
+                     PreparedStatement ps = conn.prepareStatement(sql)) {
+                    ps.setObject(1, id);
+                    int updated = ps.executeUpdate();
+                    return updated > 0;
+                } catch (SQLException e) {
+                    throw new RuntimeException(e);
+                }
+            })
+        );
+    }
+
+    /**
      * Cancel a notification: set status to 'cancelled'. Only allowed when status is 'scheduled'.
      * Returns true if a row was updated, false if not found or not cancellable.
      */

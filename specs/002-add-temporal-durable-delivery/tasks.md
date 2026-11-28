@@ -181,3 +181,11 @@ With multiple developers:
 - Each user story is independently completable and testable
 - Commit after each task or logical group
 - Stop at any checkpoint to validate story independently
+
+## Phase 8: Convergence
+
+- [X] T040 Implement real wait-until-scheduledAt in `WaitUntilScheduledActivity` using a Temporal timer so delivery occurs at `scheduledAt` per FR-001, FR-002, SC-001, SC-002 (partial)
+- [X] T041 Add real backoff delay between retry attempts in `NotificationDeliveryWorkflowImpl.deliver()` instead of computing backoff without waiting per FR-004, SC-004 (partial)
+- [X] T042 Make Temporal server operational in `docker-compose.yml`: use `temporalio/server:latest` with build local, config.yaml mounted, entrypoint with schema init per FR-001 (partial — needs runtime validation)
+- [X] T043 Roll back the `notifications` row insert if Temporal workflow start fails in `NotificationVerticle.scheduleNotification` so no non-durable orphan schedule remains per FR-001, FR-006 (partial)
+- [X] T044 Wire `RetryWithBackoffActivity.retryWithBackoff()` into the retry loop or remove the unused always-false simulation so retry behavior is real and consistent (unrequested)

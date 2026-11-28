@@ -27,7 +27,9 @@ services:
       retries: 10
 
   temporal:
-    image: temporalio/server:latest
+    build:
+      context: ./temporal
+      dockerfile: Dockerfile
     ports:
       - "7233:7233"
     volumes:

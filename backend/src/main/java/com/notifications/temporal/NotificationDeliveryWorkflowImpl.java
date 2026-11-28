@@ -5,7 +5,7 @@ import com.notifications.temporal.activities.*;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.workflow.Workflow;
 import io.temporal.workflow.Promise;
-import io.temporal.workflow.Async;
+import io.vertx.core.Future;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -58,10 +58,16 @@ public class NotificationDeliveryWorkflowImpl implements NotificationDeliveryWor
 
     @Override
     public void run(NotificationDeliveryInput input) {
-        // Wait until the scheduled arrival time (Temporal timer, no real thread block)
-        Promise<Void> waitPromise = Async.procedure(() -> waitActivity.waitUntil(input.scheduledAt()));
-        // Listen for cancel signal concurrently while waiting
-        Workflow.await(() -> cancelled || waitPromise.isCompleted());
+        // T040: Real Temporal timer waiting until scheduledAt (suspends workflow coroutine, no real thread block).
+        Duration delay = Duration.between(Instant.now(), input.scheduledAt());
+        if (delay.isNegative() || delay.isZero()) {
+            delay = Duration.ZERO;
+        }
+        Promise<Void> timer = Workflow.newTimer(delay);
+
+        // Await either the scheduled timer firing or an external cancel signal.
+        // Cancel takes precedence over delivery.
+        Workflow.await(() -> cancelled || timer.isCompleted());
 
         if (cancelled) {
             // Terminal: cancelled, no delivery
@@ -107,8 +113,9 @@ public class NotificationDeliveryWorkflowImpl implements NotificationDeliveryWor
                 // Mark sending and increment attempts
                 persistActivity.persistDelivery(input.notificationId(), "sending",
                     null, "attempt " + attempt + " of " + maxAttempts);
-                // Exponential backoff between attempts
+                // Real backoff delay between attempts using Workflow.sleep (durable, survives restarts)
                 long backoffMs = retryActivity.calculateBackoffMs(attempt);
+                Workflow.sleep(Duration.ofMillis(backoffMs));
                 // Check connection again after backoff
                 connected = checkActivity.checkConnection(input.userId());
                 if (connected) {
