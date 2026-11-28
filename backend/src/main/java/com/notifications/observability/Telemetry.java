@@ -22,9 +22,9 @@ public class Telemetry {
     private static Tracer tracer;
 
     public static void init() {
+        OtlpGrpcSpanExporter exporter = OtlpGrpcSpanExporter.builder().build();
         SdkTracerProvider tracerProvider = SdkTracerProvider.builder()
-            .addSpanProcessor(SimpleSpanProcessor.newBuilder(
-                OtlpGrpcSpanExporter.builder().build()).build())
+            .addSpanProcessor(SimpleSpanProcessor.create(exporter))
             .build();
 
         openTelemetry = OpenTelemetrySdk.builder()

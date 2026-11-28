@@ -37,9 +37,9 @@ public class NotificationDeliveryWorkflowImpl implements NotificationDeliveryWor
     @Override
     public void run(NotificationDeliveryInput input) {
         // Wait until the scheduled arrival time (Temporal timer, no real thread block)
-        Promise<Void> waitPromise = Async.procedure(() -> waitActivity.waitUntil(input.scheduledAt));
+        Promise<Void> waitPromise = Async.procedure(() -> waitActivity.waitUntil(input.scheduledAt()));
         // Listen for cancel signal concurrently while waiting
-        Workflow.await(() -> cancelled || waitPromise.isDone());
+        Workflow.await(() -> cancelled || waitPromise.isCompleted());
 
         if (cancelled) {
             // Terminal: cancelled, no delivery
@@ -47,26 +47,26 @@ public class NotificationDeliveryWorkflowImpl implements NotificationDeliveryWor
         }
 
         // Check if the user has an active WebSocket connection
-        boolean connected = checkActivity.checkConnection(input.userId);
+        boolean connected = checkActivity.checkConnection(input.userId());
 
         if (connected) {
             // Push to connected client
-            pushActivity.pushNotification(input.userId, input.title, input.body,
+            pushActivity.pushNotification(input.userId(), input.title(), input.body(),
                 java.time.Instant.now().toString());
             // Persist delivery outcome as delivered
-            persistActivity.persistDelivery(input.notificationId, "delivered",
+            persistActivity.persistDelivery(input.notificationId(), "delivered",
                 java.time.Instant.now().toString(), null);
         } else {
             // Offline: mark sending and retry with backoff until max attempts
-            persistActivity.persistDelivery(input.notificationId, "sending",
+            persistActivity.persistDelivery(input.notificationId(), "sending",
                 null, null);
             boolean delivered = retryActivity.retryWithBackoff(
-                input.userId, input.title, input.body, 5);
+                input.userId(), input.title(), input.body(), 5);
             if (delivered) {
-                persistActivity.persistDelivery(input.notificationId, "delivered",
+                persistActivity.persistDelivery(input.notificationId(), "delivered",
                     java.time.Instant.now().toString(), null);
             } else {
-                persistActivity.persistDelivery(input.notificationId, "failed",
+                persistActivity.persistDelivery(input.notificationId(), "failed",
                     java.time.Instant.now().toString(), "max attempts exhausted");
             }
         }

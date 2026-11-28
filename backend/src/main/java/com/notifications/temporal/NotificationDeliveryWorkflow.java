@@ -21,11 +21,3 @@ public interface NotificationDeliveryWorkflow {
     void cancel();
 }
 
-/** Input to the delivery workflow. */
-record NotificationDeliveryInput(
-    String notificationId,
-    String userId,
-    Instant scheduledAt,
-    String title,
-    String body
-) {}

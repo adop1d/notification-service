@@ -21,6 +21,12 @@ public class OpenAPIHandler extends AbstractVerticle {
     private static final String DEFAULT_CONTRACT_PATH =
         "specs/001-scheduled-notifications/contracts/openapi.yaml";
 
+    private final String contractPath =
+        (System.getenv(CONTRACT_PATH_ENV) != null && !System.getenv(CONTRACT_PATH_ENV).isBlank())
+            ? System.getenv(CONTRACT_PATH_ENV)
+            : DEFAULT_CONTRACT_PATH;
+
+    public OpenAPIHandler() {}
     @Override
     public void start(Promise<Void> startPromise) {
         vertx.createHttpServer()

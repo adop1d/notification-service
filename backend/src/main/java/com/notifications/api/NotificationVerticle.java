@@ -138,13 +138,11 @@ public class NotificationVerticle extends AbstractVerticle {
                         .setWorkflowId(temporalWorkflowId)
                         .setTaskQueue("notification-delivery-task-queue")
                         .build();
-                    NotificationDeliveryWorkflow workflow =
-                        workflowClient.newWorkflowStub(
-                            NotificationDeliveryWorkflow.class, options);
-                    WorkflowStub stub = WorkflowStub.from(workflow);
-                    stub.start(new NotificationDeliveryInput(
-                        id.toString(), req.userId(), scheduledAt,
-                        req.title(), req.body()));
+                    workflowClient.newWorkflowStub(
+                        NotificationDeliveryWorkflow.class, options)
+                        .run(new NotificationDeliveryInput(
+                            id.toString(), req.userId(), scheduledAt,
+                            req.title(), req.body()));
                     return Future.succeededFuture();
                 })
                 .onComplete(ar -> {
@@ -306,7 +304,6 @@ public class NotificationVerticle extends AbstractVerticle {
             rc.response().setStatusCode(400).end();
             return;
         }
-        rc.request().response().setWebSocketSubProtocol(ServerWebSocket::frameHandler);
         rc.request().toWebSocket(ar -> {
             if (ar.succeeded()) {
                 ServerWebSocket ws = ar.result();

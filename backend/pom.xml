@@ -16,7 +16,6 @@
         <vertx.version>4.5.11</vertx.version>
         <temporal.version>1.37.0</temporal.version>
         <postgresql.version>42.7.3</postgresql.version>
-        <lettuce.version>6.5.2</lettuce.version>
         <opentelemetry.version>1.38.0</opentelemetry.version>
         <jackson.version>2.17.2</jackson.version>
         <junit.version>5.11.3</junit.version>
@@ -43,11 +42,6 @@
         </dependency>
         <dependency>
             <groupId>io.vertx</groupId>
-            <artifactId>vertx-web-templating-handlebars</artifactId>
-            <version>${vertx.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>io.vertx</groupId>
             <artifactId>vertx-web-client</artifactId>
             <version>${vertx.version}</version>
         </dependency>
@@ -57,15 +51,10 @@
             <version>${vertx.version}</version>
         </dependency>
 
-        <!-- Temporal -->
+        <!-- Temporal (SDK only; no Spring Boot per MVP constraint) -->
         <dependency>
             <groupId>io.temporal</groupId>
             <artifactId>temporal-sdk</artifactId>
-            <version>${temporal.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>io.temporal</groupId>
-            <artifactId>temporal-spring</artifactId>
             <version>${temporal.version}</version>
         </dependency>
 
@@ -74,13 +63,6 @@
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
             <version>${postgresql.version}</version>
-        </dependency>
-
-        <!-- Redis (Lettuce) -->
-        <dependency>
-            <groupId>io.lettuce.core</groupId>
-            <artifactId>lettuce-core</artifactId>
-            <version>${lettuce.version}</version>
         </dependency>
 
         <!-- OpenTelemetry -->
@@ -112,12 +94,6 @@
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
             <version>${junit.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>io.vertx</groupId>
-            <artifactId>vertx-web-unit</artifactId>
-            <version>${vertx.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>

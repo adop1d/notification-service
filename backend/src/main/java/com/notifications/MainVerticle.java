@@ -1,11 +1,12 @@
 package com.notifications;
 
 import com.notifications.api.NotificationVerticle;
-import com.notifications.temporal.NotificationDeliveryWorkflow;
+import com.notifications.temporal.NotificationDeliveryWorkflowImpl;
 import com.notifications.temporal.activities.*;
 
 import io.vertx.core.AbstractVerticle;
 import io.vertx.core.Promise;
+import io.vertx.core.Vertx;
 
 import io.temporal.client.WorkflowClient;
 import io.temporal.serviceclient.WorkflowServiceStubs;
