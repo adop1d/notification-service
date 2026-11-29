@@ -2,103 +2,160 @@
 
 **Input**: Design documents from `/specs/002-add-temporal-durable-delivery/`
 
-**Prerequisites**: plan.md (required), spec.md (required for user stories), research.md, data-model.md, contracts/
+**Prerequisites**: plan.md (required), spec.md (required for user stories), research.md, data-model.md, contracts/openapi.yaml, quickstart.md
 
-**Tests**: Tests ARE explicitly requested in the feature specification ("Tests unitarios para actividades Temporal y verticles", TDD approach). Test tasks are included and MUST be written first (fail before implementation).
+**Tests**: The plan specifies JUnit 5 unit tests per activity and per workflow branch, and the previous task list committed to a TDD approach. Test tasks are included and MUST be written first (they must fail before the implementation task runs).
 
-**Organization**: Tasks are grouped by user story to enable independent implementation and testing of each story.
+**Organization**: Tasks are grouped by user story so each story can be implemented and validated independently.
+
+**Current state**: The branch already contains a partial implementation (workflow, five activity classes, repository, REST/WebSocket verticle, unit tests). The tasks below close the gaps between that code and the 2026-11-28 clarifications. They are written against the existing file paths, not a greenfield layout.
 
 ## Format: `[ID] [P?] [Story] Description`
 
-- **[P]**: Can run in parallel (different files, no dependencies)
-- **[Story]**: Which user story this task belongs to (e.g., US1, US2, US3)
-- Include exact file paths in descriptions
+- **[P]**: Can run in parallel (different files, no dependencies on incomplete tasks)
+- **[Story]**: Which user story this task belongs to (US1, US2, US3, US4)
+- Every task names the exact file or command it touches
+
+## Path Conventions
+
+- Backend: `backend/src/main/java/com/notifications/`, tests in `backend/src/test/java/com/notifications/`
+- Infra: `docker-compose.yml`, `k8s/`, `backend/src/main/resources/db/migration/`
+- Docs/contracts: `specs/002-add-temporal-durable-delivery/`
 
 ---
 
 ## Phase 1: Setup (Shared Infrastructure)
 
-**Purpose**: Project initialization and basic structure
+**Purpose**: Make the local stack and schema match the researched design before touching delivery logic.
 
-- [X] T001 Verify backend/pom.xml includes Temporal Java SDK dependency (version 1.37.0) and Java 21 configuration
-- [X] T002 Verify docker-compose.yml includes Temporal server service using `temporalio/server-auto-setup` image linked to PostgreSQL
+- [x] T001 Replace the custom `temporal`/`temporal-setup` services in `docker-compose.yml` with `temporalio/auto-setup:latest` using `DB=postgres12`, `DB_PORT=5432`, `POSTGRES_USER`, `POSTGRES_PWD`, `POSTGRES_SEEDS=postgres`; remove `temporal/Dockerfile*`, `temporal/config.yaml`, and `temporal/setup*.sh` if no longer referenced (research decision 6: auto-setup runs the schema migration before starting the server)
+- [x] T002 Add `idempotency_key VARCHAR(255) NULL` and the index `CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_user_idempotency ON notifications (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL` to `backend/src/main/resources/db/migration/DatabaseMigration.sql`; use `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` so an existing `pgdata` volume is upgraded, per data-model.md constraint "UNIQUE (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL"
+- [x] T003 [P] Copy `specs/002-add-temporal-durable-delivery/contracts/openapi.yaml` to `backend/src/main/resources/contracts/openapi.yaml` and change the default `DEFAULT_CONTRACT_PATH` in `backend/src/main/java/com/notifications/api/OpenAPIHandler.java` from the 001 contract to the 002 contract
 
 ---
 
 ## Phase 2: Foundational (Blocking Prerequisites)
 
-**Purpose**: Core infrastructure that MUST be complete before ANY user story can be implemented
+**Purpose**: Shared wiring and interfaces every user story depends on.
 
-**⚠️ CRITICAL**: No user story work can begin until this phase is complete
+**⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [X] T003 Wire Temporal client (`WorkflowClient`) in `backend/src/main/java/com/notifications/MainVerticle.java`; fail fast with clear error if Temporal server unavailable at startup (no silent best-effort mode)
-- [X] T004 Register Temporal worker for `NotificationDeliveryWorkflow` and all 5 activities in `MainVerticle.java`, deploying worker on a dedicated worker thread pool (not the event loop)
-- [X] T005 Verify `backend/src/main/java/com/notifications/persistence/NotificationRepository.java` supports status transitions per data-model.md: scheduled → sending → delivered/failed/cancelled, with `temporal_workflow_id` column
-- [X] T006 Verify `backend/src/main/java/com/notifications/websocket/WebSocketSessionManager.java` supports userId → WebSocket session registration/unregistration for delivery push
+- [x] T004 Share one `WebSocketSessionManager` between the API and the Temporal worker: add a `WebSocketSessionManager` constructor parameter to `backend/src/main/java/com/notifications/api/NotificationVerticle.java`, pass the instance created in `backend/src/main/java/com/notifications/MainVerticle.java`, and remove the duplicate `new WebSocketSessionManager()` currently created inside `NotificationVerticle`
+- [x] T005 Create `backend/src/main/java/com/notifications/concurrency/NotificationLockRegistry.java` with a `ConcurrentHashMap<UUID, ReentrantLock>` and `lock(UUID)`/`unlock(UUID)` (or `withLock`) methods; this is the single-instance serialization point for cancel vs push from research decision 2
+- [x] T006 Make the activity interfaces Temporal-serializable in `backend/src/main/java/com/notifications/temporal/activities/`: change `WaitUntilScheduledActivityIntf.waitUntil` and `PersistDeliveryActivityIntf.persistDelivery` to return `void` (Temporal cannot serialize `io.vertx.core.Future`) and have `WaitUntilScheduledActivity`/`PersistDeliveryActivity` block on the Vert.x `Future` inside the activity method; do the same for any other `Future`-returning activity signature
+- [x] T007 Change `backend/src/main/java/com/notifications/temporal/NotificationDeliveryWorkflowImpl.java` to create activity stubs from the `*ActivityIntf` interfaces (not the concrete `*Activity` classes) and update the test constructor plus `backend/src/test/java/com/notifications/temporal/NotificationDeliveryWorkflowImplTest.java` to inject interface implementations
+- [x] T008 Extend `backend/src/main/java/com/notifications/persistence/NotificationRepository.java` with `findById(UUID)` returning any status; restrict `cancel(UUID)` to `status IN ('scheduled','sending')` per FR-007 (delivered and failed are rejected); make `persistDelivery` set `delivered_at` only when `status = 'delivered'`, never for `sending`/`failed`/`cancelled`; keep `error_message` for failure reasons only, not attempt counters
+- [x] T009 Extend `backend/src/main/java/com/notifications/persistence/NotificationRepository.java` with idempotency and reconnect queries: `insert(..., idempotencyKey)`, `findByUserIdAndIdempotencyKey(String userId, String key)`, `findNonTerminalByUserId(String userId)` for `status IN ('scheduled','sending','failed')`, and a `markSending(UUID)` that increments `attempts`; map PostgreSQL SQLState `23505` on the partial unique index to a "return existing row" path
+- [x] T010 Fix response and routing gaps in `backend/src/main/java/com/notifications/api/NotificationVerticle.java`: include `attempts`, `maxAttempts`, and `temporalWorkflowId` in `toResponse` per contracts/openapi.yaml; make `getNotification` use `repository.findById(id)` so delivered/failed/cancelled rows return 200; register `/api/v1/notifications/stats` before `/api/v1/notifications/:id` so `stats` is not parsed as a UUID
+- [x] T011 Make startup fail fast in `backend/src/main/java/com/notifications/MainVerticle.java`: `WorkflowServiceStubs.newServiceStubs` is lazy, so call a real health/namespace check with a short timeout before `startPromise.complete()` and fail with a clear error when Temporal is unreachable (research decision 8)
 
-**Checkpoint**: Foundation ready - user story implementation can now begin in parallel
+**Checkpoint**: Shared session manager, lock registry, Temporal-compatible activities, repository, and fail-fast startup are ready.
 
 ---
 
 ## Phase 3: User Story 1 - Schedule a notification that survives restarts (Priority: P1) 🎯 MVP
 
-**Goal**: A user can request durable scheduling of a notification for a future time; Temporal durably orchestrates delivery so it survives system restarts and crashes with zero data loss.
+**Goal**: Accept a schedule request, persist it, and start a durable Temporal workflow without blocking the request thread; repeated requests with the same `Idempotency-Key` return the original notification.
 
-**Independent Test**: Submit a schedule request for a future time, restart the system before delivery time, and verify the notification is still delivered at the scheduled time.
+**Independent Test**: `POST /api/v1/notifications` for a future time returns `201` with `temporalWorkflowId`; the same request with the same `Idempotency-Key` returns `200` and the same `id`; restarting the backend before the scheduled time still delivers at `scheduledAt`.
 
-### Tests for User Story 1 (TDD - write FIRST, ensure FAIL before implementation)
+### Tests for User Story 1 (write FIRST, ensure they FAIL)
 
-- [X] T007 [P] [US1] Unit test for `WaitUntilScheduledActivity` in `backend/src/test/java/com/notifications/temporal/WaitUntilScheduledActivityTest.java` — verifies activity waits until `scheduledAt` before proceeding; rejects past `scheduledAt` per validation rule "scheduled_at must be in the future (rejected if past)"
-- [X] T008 [P] [US1] Unit test for `CheckConnectionActivity` in `backend/src/test/java/com/notifications/temporal/CheckConnectionActivityTest.java` — verifies activity checks `WebSocketSessionManager` for an active session for the given userId; returns connected/disconnected status
-- [X] T009 [P] [US1] Unit test for `PushWebSocketActivity` in `backend/src/test/java/com/notifications/temporal/PushWebSocketActivityTest.java` — verifies activity pushes notification to WebSocket session and marks status `delivered` in `NotificationRepository`
-- [X] T010 [P] [US1] Unit test for `PersistDeliveryActivity` in `backend/src/test/java/com/notifications/temporal/PersistDeliveryActivityTest.java` — verifies activity persists delivery record with `status`, `delivered_at`, `error_message` per data-model.md constraints
-- [X] T011 [P] [US1] Unit test for `RetryWithBackoffActivity` in `backend/src/test/java/com/notifications/temporal/RetryWithBackoffActivityTest.java` — verifies backoff between attempts and respects `max_attempts` (default 5)
-- [X] T012 [US1] Integration test for schedule → workflow start → restart → delivery in `backend/src/test/java/com/notifications/api/` — verifies schedule request returns `temporal_workflow_id`, workflow survives restart, delivery occurs at `scheduledAt`
+- [x] T012 [P] [US1] Add `backend/src/test/java/com/notifications/api/NotificationVerticleTest.java` covering: `201` on first schedule, `200` + same `id` on repeated `Idempotency-Key`, `201` + new `id` without the header, `400` for past `scheduledAt`, and `400` for an `Idempotency-Key` longer than 255 characters
+- [x] T013 [P] [US1] Add `backend/src/test/java/com/notifications/persistence/NotificationRepositoryTest.java` covering the partial unique index path: two inserts with the same `(user_id, idempotency_key)` produce one row and the second lookup returns the first row
+- [x] T014 [P] [US1] Add a contract assertion in `backend/src/test/java/com/notifications/api/NotificationVerticleTest.java` that the `201` body contains `id`, `userId`, `title`, `body`, `scheduledAt`, `status`, `channel`, `attempts`, `maxAttempts`, and `temporalWorkflowId` per `contracts/openapi.yaml`
 
-**Checkpoint**: User Story 1 should be fully functional and testable independently — schedule with durable orchestration, survive restart, deliver at scheduled time
+### Implementation for User Story 1
+
+- [x] T015 [US1] Implement `Idempotency-Key` handling in `scheduleNotification` in `backend/src/main/java/com/notifications/api/NotificationVerticle.java`: read the header, reject values longer than 255 chars with 400, look up `(userId, key)` before inserting, return `200` with the existing row when found, and pass the key to `repository.insert`
+- [x] T016 [US1] Start the workflow asynchronously in `backend/src/main/java/com/notifications/api/NotificationVerticle.java`: replace the blocking typed-stub `run(...)` call with `WorkflowClient.start(workflow::run, input)` (or `WorkflowStub.start`) so the HTTP request returns immediately instead of blocking until delivery; keep the deterministic `notification-<id>` workflow ID
+- [x] T017 [US1] Map Temporal start failures to `503` in `backend/src/main/java/com/notifications/api/NotificationVerticle.java` while keeping the T043 rollback `repository.delete(id)`; only database failures return `500` (edge case: "Temporal server unavailable at schedule time")
+- [x] T018 [US1] Verify the schedule path in `backend/src/main/java/com/notifications/api/NotificationVerticle.java` persists the row before starting the workflow, defaults `max_attempts` to 5, and returns the full response body from T014 for both `201` and `200`
+
+**Checkpoint**: US1 is independently testable: schedule, duplicate suppression, fail-fast, and durable timer survive a backend restart.
 
 ---
 
 ## Phase 4: User Story 2 - Cancel a scheduled notification before delivery (Priority: P1)
 
-**Goal**: A user can revoke a durably scheduled but not-yet-delivered notification; cancellation takes precedence over any in-flight delivery attempt and the notification is never delivered or retried.
+**Goal**: Cancel a scheduled or in-flight notification up to the moment the push bytes are written; once written, delivery is final and cancel returns 400.
 
-**Independent Test**: Durably schedule a notification (US1 fixture), then cancel it before delivery (possibly after restart), and verify it is never delivered.
+**Independent Test**: Schedule a notification, cancel before delivery time (also after a restart), wait past `scheduledAt`, and verify no WebSocket message and `status: cancelled`; cancel a delivered notification and get `400`.
 
-**Note**: US2 builds on a US1 schedule fixture — a notification must first be durably scheduled before it can be cancelled. Independently testable once US1's schedule path is functional.
-### Tests for User Story 2 (TDD - write FIRST, ensure FAIL before implementation)
+### Tests for User Story 2 (write FIRST, ensure they FAIL)
 
-- [X] T021 [P] [US2] Unit test for cancel signal handling in `backend/src/test/java/com/notifications/temporal/NotificationDeliveryWorkflowImplTest.java` — verifies cancel signal cancels workflow; cancelled notification never delivered or retried
-- [X] T022 [P] [US2] Unit test for cancel of already-delivered/failed notification — verifies rejection because notification is no longer in a cancellable state (status transitions: cancelled → terminal only; delivered/failed not cancellable)
+- [x] T019 [P] [US2] Add cancel transition tests in `backend/src/test/java/com/notifications/persistence/NotificationRepositoryTest.java`: `scheduled → cancelled` and `sending → cancelled` return true; `delivered`, `failed`, and `cancelled` return false per FR-007
+- [x] T020 [P] [US2] Add a race test in `backend/src/test/java/com/notifications/temporal/activities/PushWebSocketActivityTest.java`: cancel acquired before the push lock aborts the write and persists `cancelled`; cancel attempted after the write is rejected and the row stays `delivered`
+- [x] T021 [P] [US2] Extend `backend/src/test/java/com/notifications/temporal/NotificationDeliveryWorkflowImplTest.java` to assert a cancel signal during the scheduled wait persists `cancelled`, never calls push, and never retries
 
-**Checkpoint**: User Stories 1 AND 2 both work independently — schedule + cancel before delivery
+### Implementation for User Story 2
+
+- [x] T022 [US2] Implement the cancel endpoint in `backend/src/main/java/com/notifications/api/NotificationVerticle.java`: `findById` first (404 when missing), acquire `NotificationLockRegistry` for the id, set `cancelled` only from `scheduled`/`sending`, signal the workflow using the stored `temporal_workflow_id` (not a reconstructed string), return `204`; return `400` for delivered/failed/cancelled
+- [x] T023 [US2] Move the cancel-vs-push serialization into `backend/src/main/java/com/notifications/temporal/activities/PushWebSocketActivity.java`: acquire the per-notification lock, re-read status, abort without writing when `cancelled`, otherwise write and mark `delivered` while still holding the lock (research decision 2)
+- [x] T024 [US2] Update `backend/src/main/java/com/notifications/temporal/NotificationDeliveryWorkflowImpl.java` to check `cancelled` after the scheduled wait, between retries, and immediately before the push; on cancel persist `cancelled` and return without writing or retrying
+- [x] T025 [US2] Ensure `PersistDeliveryActivity` in `backend/src/main/java/com/notifications/temporal/activities/PersistDeliveryActivity.java` writes `cancelled` with `delivered_at = NULL` and no misleading error text
+
+**Checkpoint**: US2 works independently on top of a US1 schedule fixture; cancellation is final before the socket write and rejected after it.
 
 ---
 
 ## Phase 5: User Story 3 - Receive a notification at the scheduled time when connected (Priority: P1)
 
-**Goal**: When a user is connected and a durably scheduled notification's delivery time arrives, the user receives the notification immediately through the WebSocket channel.
+**Goal**: A connected user receives the `DeliveryMessage` payload within 5 seconds of `scheduledAt`, and the row becomes `delivered` only after the write succeeds.
 
-**Independent Test**: Durably schedule a notification (US1 fixture) for a near-future time while the user is connected and verify the notification arrives at the scheduled time.
+**Independent Test**: Connect a WebSocket client, schedule a notification one minute ahead, and verify the message arrives within 5 seconds of the scheduled time with `status: delivered` and `deliveredAt` set.
 
-**Note**: US3 depends on US1's workflow delivery path being functional — it exercises the same schedule → delivery flow that US1 establishes.
+### Tests for User Story 3 (write FIRST, ensure they FAIL)
 
-### Tests for User Story 3 (TDD - write FIRST, ensure FAIL before implementation)
+- [x] T026 [P] [US3] Update `backend/src/test/java/com/notifications/temporal/activities/PushWebSocketActivityTest.java` to assert the serialized payload matches `DeliveryMessage` in `contracts/openapi.yaml`: `id`, `userId`, `title`, `body`, `scheduledAt`, `deliveredAt`
+- [x] T027 [P] [US3] Extend `backend/src/test/java/com/notifications/temporal/NotificationDeliveryWorkflowImplTest.java` with the connected path: status moves `sending → delivered`, push is called once, and `deliveredAt` is set
+- [x] T028 [P] [US3] Add a failure test in `backend/src/test/java/com/notifications/temporal/NotificationDeliveryWorkflowImplTest.java`: when the push write reports failure, the workflow does not mark `delivered` and proceeds to retry/failed
 
-- [X] T026 [P] [US3] Integration test for real-time delivery at scheduled time in `backend/src/test/java/com/notifications/api/` — verifies connected user receives notification on WebSocket at `scheduledAt`; status = `delivered`, `delivered_at` set
-- [X] T027 [US3] Verify `PushWebSocketActivity` pushes to active session and `NotificationRepository` updates status to `delivered` with `delivered_at` — implemented in T017 [US1], verified here
-- [X] T028 [US3] Integration test scheduling + WebSocket connection + delivery at scheduled time in `backend/src/test/java/com/notifications/api/`
-- [X] T029 [P] [US4] Unit test for offline retry with backoff in `backend/src/test/java/com/notifications/temporal/RetryWithBackoffActivityTest.java` — verifies retry with backoff respects `max_attempts` and `attempts` counter per data-model.md
-- [X] T030 [P] [US4] Unit test for failure after max attempts — verifies status transitions to `failed`, no further attempts, `error_message` populated per data-model.md
-- [X] T031 [US4] Integration test for offline → retry → deliver on reconnect in `backend/src/test/java/com/notifications/api/` — verifies notification delivered when user reconnects before exhaustion
-- [X] T032 [US4] Integration test for offline → retry → failed after max attempts in `backend/src/test/java/com/notifications/api/` — verifies status = `failed` and no further delivery attempts
-- [X] T033 [US4] Implement retry-with-backoff loop in `NotificationDeliveryWorkflowImpl` — on disconnected result from `CheckConnectionActivity`, invoke `RetryWithBackoffActivity`, increment `attempts`, retry up to `max_attempts`
-- [X] T034 [US4] Ensure `PersistDeliveryActivity` persists `attempts`, `error_message`, and `status=failed` on exhaustion per data-model.md constraints
-- [X] T035 [P] Run `cd backend && mvn test` — verify all tests pass including Temporal activity tests
-- [X] T036 [P] Verify `docker compose up -d` lifts PostgreSQL, Redis, Temporal, backend without errors
-- [X] T037 Update `quickstart.md` with any final validation scenario refinements
-- [X] T038 [P] Code cleanup and refactoring across workflow and activities
-- [X] T039 Observability: verify structured logging and metrics for delivery lifecycle events
+### Implementation for User Story 3
+
+- [x] T029 [US3] Extend `PushWebSocketActivityIntf`/`PushWebSocketActivity` in `backend/src/main/java/com/notifications/temporal/activities/` to accept `notificationId` and `scheduledAt` and return `boolean` (true only when the socket write succeeded); build the JSON payload with all `DeliveryMessage` fields
+- [x] T030 [US3] Update the push callback wired in `backend/src/main/java/com/notifications/MainVerticle.java` to report `writeTextMessage` completion back to the activity instead of only logging; a failed write must return false so the workflow can retry
+- [x] T031 [US3] Update `backend/src/main/java/com/notifications/temporal/NotificationDeliveryWorkflowImpl.java` to mark `sending` before each attempt, call push with the notification id and `scheduledAt`, mark `delivered` only on a true result, and route a false result into the retry path
+
+**Checkpoint**: US3 delivers in real time to a connected user and never records `delivered` for a failed socket write.
+
+---
+
+## Phase 6: User Story 4 - Receive a notification after being offline (Priority: P2)
+
+**Goal**: Retry with backoff up to `max_attempts`, deliver immediately when the user reconnects, and mark `failed` after exhaustion.
+
+**Independent Test**: Schedule with no client connected, reconnect before attempts are exhausted, and receive the notification immediately; leave the user offline through all attempts and verify `status: failed` with no further pushes.
+
+### Tests for User Story 4 (write FIRST, ensure they FAIL)
+
+- [x] T032 [P] [US4] Add a reconnect test in `backend/src/test/java/com/notifications/temporal/NotificationDeliveryWorkflowImplTest.java`: a `reconnect` signal during backoff wakes the workflow and delivers immediately without waiting for the timer
+- [x] T033 [P] [US4] Add an exhaustion test in `backend/src/test/java/com/notifications/temporal/NotificationDeliveryWorkflowImplTest.java`: after `max_attempts` failed checks, status is `failed`, `attempts == max_attempts`, and push is never called again
+- [x] T034 [P] [US4] Add a cancel-during-backoff test in `backend/src/test/java/com/notifications/temporal/NotificationDeliveryWorkflowImplTest.java`: cancel wakes the wait, persists `cancelled`, and performs no push
+
+### Implementation for User Story 4
+
+- [x] T035 [US4] Add `@SignalMethod void reconnect()` to `backend/src/main/java/com/notifications/temporal/NotificationDeliveryWorkflow.java` and implement a `reconnected` flag in `NotificationDeliveryWorkflowImpl` that is consumed (reset) by the next attempt
+- [x] T036 [US4] Replace `Workflow.sleep(backoff)` in `backend/src/main/java/com/notifications/temporal/NotificationDeliveryWorkflowImpl.java` with `Workflow.await(backoffTimer, () -> cancelled || reconnected)` so reconnect or cancel wakes the workflow immediately (research decision 4)
+- [x] T037 [US4] On WebSocket connect in `backend/src/main/java/com/notifications/api/NotificationVerticle.java`, call `repository.findNonTerminalByUserId(userId)` and send `reconnect()` to every workflow whose stored `temporal_workflow_id` is non-null; ignore terminal rows
+- [x] T038 [US4] Update the retry loop in `backend/src/main/java/com/notifications/temporal/NotificationDeliveryWorkflowImpl.java` to increment `attempts` via `markSending`, read `max_attempts` from the notification row (default 5) instead of the hardcoded input, and persist `failed` with an error message only after exhaustion
+- [x] T039 [US4] Make the initial backoff configurable in `backend/src/main/java/com/notifications/MainVerticle.java` (for example `RETRY_INITIAL_BACKOFF_MS`, default 1000) and pass it to the workflow input or activity; cap the exponent so a large `max_attempts` cannot overflow `long`
+
+**Checkpoint**: US4 delivers on reconnect, stops after exhaustion, and honors cancel while waiting.
+
+---
+
+## Phase 7: Polish & Cross-Cutting Concerns
+
+**Purpose**: Operational readiness and end-to-end validation across all stories.
+
+- [x] T040 [P] Add a `/health` endpoint and deploy `OpenAPIHandler` from `backend/src/main/java/com/notifications/MainVerticle.java`; the current quickstart calls `http://localhost:8081/health` but port 8081 only serves the OpenAPI file and the verticle is never deployed
+- [x] T041 [P] Delete dead code: remove `WaitUntilScheduledActivity`/`WaitUntilScheduledActivityIntf` and their test (the workflow uses `Workflow.newTimer`), and remove `RetryWithBackoffActivity.retryWithBackoff`/its interface method (the workflow computes backoff itself)
+- [x] T042 [P] Update `specs/002-add-temporal-durable-delivery/quickstart.md` to match the final ports, Temporal auto-setup service name, and health endpoint
+- [x] T043 Run `cd backend && mvn test` and fix every failure, including tests broken by the activity-interface and constructor changes
+- [x] T044 Run `docker compose up -d` from the repository root and execute quickstart scenarios 1–7 end-to-end; record results in `specs/002-add-temporal-durable-delivery/quickstart.md`
+- [x] T045 [P] Add structured log lines for `scheduled`, `sending`, `delivered`, `cancelled`, and `failed` in the API and activities using `backend/src/main/java/com/notifications/observability/StructuredLogger.java` (the activities emit the state changes; the workflow stays free of logging side effects)
+- [x] T046 [P] Measure SC-001 end-to-end: assert the WebSocket message arrives within 5 seconds of `scheduledAt` during T044 and note the observed latency in `specs/002-add-temporal-durable-delivery/quickstart.md`
 
 ---
 
@@ -106,34 +163,56 @@
 
 ### Phase Dependencies
 
-- **Setup (Phase 1)**: No dependencies - can start immediately
-- **Foundational (Phase 2)**: Depends on Setup completion - BLOCKS all user stories (Temporal client/worker wiring, repository, WebSocket session manager)
-- **User Stories (Phase 3-6)**: All depend on Foundational phase completion
-  - User stories can proceed in parallel (if staffed) or sequentially in priority order (P1 → P2)
-  - US1 is the MVP; validate independently before adding US2-US4
-- **Polish (Phase 7)**: Depends on all user stories complete
+- **Setup (Phase 1)**: No dependencies; T001 and T002 are independent, T003 depends on T002 only for contract consistency
+- **Foundational (Phase 2)**: Depends on Setup; T004–T011 block every user story
+- **User Stories (Phase 3–6)**: All depend on Foundational
+  - US1 can start immediately after Foundational
+  - US2 and US3 depend on the US1 schedule fixture but can be developed in parallel once T015–T018 exist
+  - US4 depends on US3's push path and US2's cancel checks
+- **Polish (Phase 7)**: Depends on all desired stories
 
 ### User Story Dependencies
 
-- **User Story 1 (P1)**: Start after Foundational (Phase 2). No dependencies on other stories. MVP scope.
-- **User Story 2 (P1)**: Start after Foundational. Builds on a US1 schedule fixture; cancel signal targets the same workflow. Independently testable once US1 schedule path is functional.
-- **User Story 3 (P1)**: Start after Foundational. Depends on US1 workflow delivery path being functional; exercises the same schedule → delivery flow.
-- **User Story 4 (P2)**: Start after Foundational. Depends on US3 delivery path; adds retry/backoff on top.
+- **US1 (P1)**: No story dependencies; MVP
+- **US2 (P1)**: Needs a durable schedule from US1 to cancel; independently testable with a US1 fixture
+- **US3 (P1)**: Needs US1's workflow start and the shared session manager from T004
+- **US4 (P2)**: Needs US3's push result handling and US2's cancellation checks
 
 ### Within Each User Story
 
-- Tests (TDD) MUST be written and FAIL before implementation
-- Models/interfaces before services/implementations
-- Core implementation before integration tests
-- Story complete before moving to next priority
+- Write the test task first and confirm it fails
+- Interface/signature changes before implementations
+- Repository changes before API/workflow wiring
+- Core path before race/edge cases
 
 ### Parallel Opportunities
 
-- All Setup tasks (T001-T002) marked [P] can run in parallel
-- All Foundational tasks (T003-T006) are sequential (T003 client before T004 worker registration)
-- All test tasks within a user story marked [P] can run in parallel (different files)
-- Implementation tasks within a story marked [P] can run in parallel (different activity files)
-- Different user stories can be worked on in parallel once Foundational is complete
+- Setup: T001 and T002 in parallel; T003 after T002
+- Foundational: T005 (new file), T008/T009 (repository) can run in parallel; T006 → T007 are sequential
+- US1: T012, T013, T014 in parallel; T015–T018 sequential on the same file
+- US2: T019, T020, T021 in parallel; T022–T025 sequential where they share files
+- US3: T026, T027, T028 in parallel; T029–T031 sequential
+- US4: T032, T033, T034 in parallel; T035–T039 sequential
+- Polish: T040, T041, T042, T045, T046 in parallel
+
+---
+
+## Parallel Example: User Story 1
+
+```bash
+# Launch all US1 tests together (different files):
+Task: "Add NotificationVerticleTest in backend/src/test/java/com/notifications/api/NotificationVerticleTest.java"
+Task: "Add NotificationRepositoryTest in backend/src/test/java/com/notifications/persistence/NotificationRepositoryTest.java"
+Task: "Add contract response assertion in backend/src/test/java/com/notifications/api/NotificationVerticleTest.java"
+```
+
+## Parallel Example: User Story 2
+
+```bash
+Task: "Add cancel transition tests in backend/src/test/java/com/notifications/persistence/NotificationRepositoryTest.java"
+Task: "Add cancel-vs-push race test in backend/src/test/java/com/notifications/temporal/activities/PushWebSocketActivityTest.java"
+Task: "Add cancel-signal workflow test in backend/src/test/java/com/notifications/temporal/NotificationDeliveryWorkflowImplTest.java"
+```
 
 ---
 
@@ -141,60 +220,33 @@
 
 ### MVP First (User Story 1 Only)
 
-1. Complete Phase 1: Setup (T001-T002)
-2. Complete Phase 2: Foundational (T003-T006) — CRITICAL, blocks all stories
-3. Complete Phase 3: User Story 1 (T007-T020)
-4. **STOP and VALIDATE**: Test User Story 1 independently — schedule with durable orchestration, survive restart, deliver at scheduled time
-5. Deploy/demo if ready
+1. Complete Phase 1: Setup (T001–T003)
+2. Complete Phase 2: Foundational (T004–T011) — this fixes the shared session manager, activity interfaces, and async workflow start that every story needs
+3. Complete Phase 3: US1 (T012–T018)
+4. **STOP and VALIDATE**: schedule, duplicate suppression, restart survival
+5. Deploy/demo
 
 ### Incremental Delivery
 
-1. Complete Setup + Foundational → Foundation ready
-2. Add User Story 1 → Test independently → Deploy/Demo (MVP!)
-3. Add User Story 2 → Test independently → Deploy/Demo
-4. Add User Story 3 → Test independently → Deploy/Demo
-5. Add User Story 4 → Test independently → Deploy/Demo
-6. Each story adds value without breaking previous stories
+1. Setup + Foundational → stack and interfaces ready
+2. US1 → durable schedule (MVP)
+3. US2 → cancellation
+4. US3 → connected real-time delivery
+5. US4 → offline retry and reconnect
+6. Polish → health, dead-code removal, end-to-end validation
 
 ### Parallel Team Strategy
 
-With multiple developers:
-
-1. Team completes Setup + Foundational together
-2. Once Foundational is done:
-   - Developer A: User Story 1 (T007-T020)
-   - Developer B: User Story 2 (T021-T025)
-   - Developer C: User Story 3 (T026-T028)
-   - Developer D: User Story 4 (T029-T034)
-3. Stories complete and integrate independently
+After Foundational, one developer can take US1, a second US2, a third US3; US4 starts once US3's push result handling lands. US2 and US3 both touch `PushWebSocketActivity`, so coordinate T023 and T029 before parallel edits.
 
 ---
 
 ## Notes
 
-- [P] tasks = different files, no dependencies on incomplete tasks
-- [Story] label maps task to specific user story for traceability
-- Setup and Foundational phases: NO story label
-- User Story phases: MUST have story label [US1]-[US4]
-- Polish phase: NO story label
-- Validation rules quoted verbatim from data-model.md (e.g., "scheduled_at must be in the future (rejected if past)", "max_attempts default 5", "cancelled → terminal")
-- Each user story is independently completable and testable
-- Commit after each task or logical group
-- Stop at any checkpoint to validate story independently
-
-## Phase 8: Convergence
-
-- [X] T040 Implement real wait-until-scheduledAt in `WaitUntilScheduledActivity` using a Temporal timer so delivery occurs at `scheduledAt` per FR-001, FR-002, SC-001, SC-002 (partial)
-- [X] T041 Add real backoff delay between retry attempts in `NotificationDeliveryWorkflowImpl.deliver()` instead of computing backoff without waiting per FR-004, SC-004 (partial)
-- [X] T042 Make Temporal server operational in `docker-compose.yml`: use `temporalio/server:latest` with build local, config.yaml mounted, entrypoint with schema init per FR-001 (partial — needs runtime validation)
-- [X] T043 Roll back the `notifications` row insert if Temporal workflow start fails in `NotificationVerticle.scheduleNotification` so no non-durable orphan schedule remains per FR-001, FR-006 (partial)
-- [X] T044 Wire `RetryWithBackoffActivity.retryWithBackoff()` into the retry loop or remove the unused always-false simulation so retry behavior is real and consistent (unrequested)
-
-## Phase 9: Convergence (post-/speckit.converge)
-
-- [ ] T045 [P] [US1] Fix Temporal server in Docker: `temporalio/server:latest` ignores env vars; config.yaml must be mounted via volume with `entrypoint: ["temporal-server", "--config-file", "/etc/temporal/config.yaml"]` per FR-001, FR-008 (missing)
-- [ ] T046 [P] [US1] Automate Temporal schema initialization: `temporal-setup` service creates `schema_version` table in PostgreSQL before Temporal server starts per FR-001, SC-002 (missing)
-- [ ] T047 [P] [US4] Implement frontend in React 19 + JavaScript (no TypeScript): schedule form, notification list, WebSocket client, cancel button per FR-001, FR-002, FR-003, FR-004 (missing)
-- [ ] T048 [P] [US4] Integrate Redis pub/sub fallback for WebSocket connection tracking when user reconnects per FR-004, SC-004 (missing)
-- [ ] T049 [P] [US1] Verify end-to-end: `docker compose up -d` + `mvn test` — schedule → Temporal workflow → delivery at scheduledAt → WebSocket push → persist `delivered` (missing)
-- [ ] T050 [P] [US1] Verify observability end-to-end: structured JSON logging + Prometheus metrics for delivery lifecycle events per Phase 7 polish (missing)
+- [P] tasks touch different files and have no dependency on an incomplete task
+- `[Story]` labels map tasks to spec.md user stories; Setup, Foundational, and Polish carry no story label
+- Cancellable states are `scheduled` and `sending` per FR-007; `data-model.md` now matches this and `failed` is not cancellable
+- `delivered_at` is set only when the push write succeeds; never for `sending`, `failed`, or `cancelled`
+- `Idempotency-Key` is optional; without it every request creates a new notification
+- Single-instance deployment: the process lock and in-memory session map are sufficient; Redis cross-instance delivery is out of scope
+- Commit after each task or logical group; stop at each checkpoint to validate the story independently

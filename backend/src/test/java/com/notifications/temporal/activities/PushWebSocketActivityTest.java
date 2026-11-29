@@ -1,6 +1,7 @@
 package com.notifications.temporal.activities;
 
 import com.notifications.temporal.activities.PushWebSocketActivity.PushCallback;
+import io.vertx.core.Future;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.DisplayName;
 
@@ -10,8 +11,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * T009: Unit test for PushWebSocketActivity.
- * Verifies activity pushes notification to WebSocket session via push callback.
+ * Unit test for PushWebSocketActivity.
  */
 class PushWebSocketActivityTest {
 
@@ -19,19 +19,33 @@ class PushWebSocketActivityTest {
     @DisplayName("Pushes notification via callback with serialized payload")
     void pushesToConnectedSession() {
         List<String> pushed = new ArrayList<>();
-        PushCallback push = (userId, message) -> pushed.add(message);
+        PushCallback push = (userId, message) -> {
+            pushed.add(message);
+            return Future.succeededFuture(true);
+        };
         PushWebSocketActivity activity = new PushWebSocketActivity(push);
 
-        activity.pushNotification("user-1", "Test Title", "Test Body", "2026-12-01T10:00:00Z");
+        String id = "11111111-1111-1111-1111-111111111111";
+        boolean written = activity.pushNotification(id, "user-1", "Test Title", "Test Body",
+            "2026-12-01T09:59:00Z", "2026-12-01T10:00:00Z");
 
-        assertEquals(1, pushed.size(),
-            "Should push exactly one message to connected session");
-        assertTrue(pushed.get(0).contains("Test Title"),
-            "Pushed message should contain the notification title");
-        assertTrue(pushed.get(0).contains("user-1"),
-            "Pushed message should contain the user id");
-        assertTrue(pushed.get(0).contains("Test Body"),
-            "Pushed message should contain the notification body");
+        assertTrue(written);
+        assertEquals(1, pushed.size());
+        assertTrue(pushed.get(0).contains("Test Title"));
+        assertTrue(pushed.get(0).contains("user-1"));
+        assertTrue(pushed.get(0).contains("Test Body"));
+        assertTrue(pushed.get(0).contains(id));
+        assertTrue(pushed.get(0).contains("2026-12-01T09:59:00Z"));
+    }
+
+    @Test
+    @DisplayName("Returns false when the write fails")
+    void returnsFalseWhenWriteFails() {
+        PushCallback push = (userId, message) -> Future.succeededFuture(false);
+        PushWebSocketActivity activity = new PushWebSocketActivity(push);
+
+        assertFalse(activity.pushNotification(
+            "11111111-1111-1111-1111-111111111111", "user-1", "T", "B", null, null));
     }
 
     @Test
@@ -39,9 +53,8 @@ class PushWebSocketActivityTest {
     void doesNotThrowWhenNoCallback() {
         PushWebSocketActivity activity = new PushWebSocketActivity(null);
 
-        // Should not throw even when no callback
-        assertDoesNotThrow(() ->
-            activity.pushNotification("user-1", "Test Title", "Test Body", "2026-12-01T10:00:00Z"),
-            "Push with no callback should not throw");
+        assertFalse(activity.pushNotification(
+            "11111111-1111-1111-1111-111111111111", "user-1", "Test Title", "Test Body",
+            "2026-12-01T10:00:00Z", "2026-12-01T10:00:00Z"));
     }
 }

@@ -5,10 +5,12 @@ import io.temporal.activity.ActivityMethod;
 
 /**
  * Interface for pushing a notification to a WebSocket session.
+ * Returns true only when the bytes were written and the row was marked delivered.
  */
 @ActivityInterface
 public interface PushWebSocketActivityIntf {
 
     @ActivityMethod
-    void pushNotification(String userId, String title, String body, String deliveredAt);
+    boolean pushNotification(String notificationId, String userId, String title,
+                             String body, String scheduledAt, String deliveredAt);
 }

@@ -1,5 +1,7 @@
 package com.notifications.api;
 
+import com.notifications.concurrency.NotificationLockRegistry;
+import com.notifications.observability.StructuredLogger;
 import com.notifications.persistence.NotificationRepository;
 import com.notifications.websocket.WebSocketSessionManager;
 import com.notifications.temporal.NotificationDeliveryWorkflow;
@@ -8,12 +10,10 @@ import com.notifications.temporal.NotificationDeliveryInput;
 import io.vertx.core.AbstractVerticle;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
-import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.ServerWebSocket;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import io.vertx.ext.web.handler.BodyHandler;
-import io.vertx.ext.web.handler.StaticHandler;
 import io.vertx.ext.web.handler.ResponseContentTypeHandler;
 
 import io.temporal.client.WorkflowClient;
@@ -25,41 +25,55 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.format.DateTimeParseException;
-import java.util.UUID;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 
 /**
  * REST API + WebSocket server verticle.
  *
  * Endpoints:
- *   POST   /api/v1/notifications      schedule a notification (T013)
- *   GET    /api/v1/notifications      list notifications by user (T019)
+ *   POST   /api/v1/notifications      schedule a notification
+ *   GET    /api/v1/notifications      list notifications by user
  *   GET    /api/v1/notifications/{id} get notification detail
  *   GET    /api/v1/notifications/stats stats summary
- *   WS     /ws/notifications?userId=  real-time push (T027)
- *
- * Scheduling wires into Temporal workflow (T018).
+ *   GET    /health                    liveness
+ *   WS     /ws/notifications?userId=  real-time push
  */
 public class NotificationVerticle extends AbstractVerticle {
 
+    private static final int DEFAULT_MAX_ATTEMPTS = 5;
+
     private final NotificationRepository repository;
     private final WorkflowClient workflowClient;
-    private final WebSocketSessionManager sessionManager = new WebSocketSessionManager();
+    private final WebSocketSessionManager sessionManager;
+    private final NotificationLockRegistry lockRegistry;
     private final ObjectMapper mapper = new ObjectMapper();
+    private final StructuredLogger log = new StructuredLogger("notification-api");
 
     public NotificationVerticle(String postgresUrl, String postgresUser,
-                                String postgresPassword, WorkflowClient workflowClient) {
-        this(new NotificationRepository(postgresUrl, postgresUser, postgresPassword), workflowClient);
+                                String postgresPassword, WebSocketSessionManager sessionManager,
+                                WorkflowClient workflowClient) {
+        this(new NotificationRepository(postgresUrl, postgresUser, postgresPassword),
+            sessionManager, workflowClient, new NotificationLockRegistry());
     }
 
-    /** Test/integration constructor: inject repository directly. */
-    public NotificationVerticle(NotificationRepository repository, WorkflowClient workflowClient) {
+    public NotificationVerticle(NotificationRepository repository,
+                                WebSocketSessionManager sessionManager,
+                                WorkflowClient workflowClient) {
+        this(repository, sessionManager, workflowClient, new NotificationLockRegistry());
+    }
+
+    public NotificationVerticle(NotificationRepository repository,
+                                WebSocketSessionManager sessionManager,
+                                WorkflowClient workflowClient,
+                                NotificationLockRegistry lockRegistry) {
         this.repository = repository;
+        this.sessionManager = sessionManager;
         this.workflowClient = workflowClient;
+        this.lockRegistry = lockRegistry;
     }
-
 
     @Override
     public void start(Promise<Void> startPromise) {
@@ -67,12 +81,16 @@ public class NotificationVerticle extends AbstractVerticle {
         router.route().handler(BodyHandler.create());
         router.route().handler(ResponseContentTypeHandler.create());
 
+        router.get("/health").handler(this::health);
+        router.get("/api/v1/health").handler(this::health);
+
         // REST routes
         router.post("/api/v1/notifications").handler(this::scheduleNotification);
         router.get("/api/v1/notifications").handler(this::listNotifications);
+        // Register stats before :id so "stats" is not parsed as a UUID.
+        router.get("/api/v1/notifications/stats").handler(this::stats);
         router.get("/api/v1/notifications/:id").handler(this::getNotification);
         router.delete("/api/v1/notifications/:id").handler(this::cancelNotification);
-        router.get("/api/v1/notifications/stats").handler(this::stats);
 
         // WebSocket route
         router.get("/ws/notifications").handler(this::websocketHandler);
@@ -89,13 +107,12 @@ public class NotificationVerticle extends AbstractVerticle {
             });
     }
 
-    /* ---------- T013: POST schedule ---------- */
+    /* ---------- POST schedule ---------- */
     private void scheduleNotification(RoutingContext rc) {
         try {
             ScheduleRequest req = mapper.readValue(
                 rc.getBodyAsString(), ScheduleRequest.class);
 
-            // Validation rules per data-model.md
             if (req.userId() == null || req.userId().isBlank()) {
                 sendError(rc, 400, "userId is required");
                 return;
@@ -115,7 +132,6 @@ public class NotificationVerticle extends AbstractVerticle {
                 sendError(rc, 400, "scheduledAt must be a valid date-time");
                 return;
             }
-            // FR-009: scheduled_at must be in the future
             if (!scheduledAt.isAfter(Instant.now())) {
                 sendError(rc, 400, "scheduled_at must be in the future");
                 return;
@@ -126,54 +142,26 @@ public class NotificationVerticle extends AbstractVerticle {
                 return;
             }
 
-            UUID id = UUID.randomUUID();
-            String temporalWorkflowId = "notification-" + id;
+            String idempotencyKey = rc.request().getHeader("Idempotency-Key");
+            if (idempotencyKey != null
+                && (idempotencyKey.isBlank() || idempotencyKey.length() > 255)) {
+                sendError(rc, 400, "Idempotency-Key must be 1-255 characters");
+                return;
+            }
 
-            // Persist first with status 'scheduled' and temporal_workflow_id (T015)
-            repository.insert(id, req.userId(), req.title(), req.body(),
-                scheduledAt, channel, temporalWorkflowId)
-                .compose(v -> {
-                    // T018: Create Temporal workflow execution wired to schedule
-                    WorkflowOptions options = WorkflowOptions.newBuilder()
-                        .setWorkflowId(temporalWorkflowId)
-                        .setTaskQueue("notification-delivery-task-queue")
-                        .build();
-                    try {
-                        workflowClient.newWorkflowStub(
-                            NotificationDeliveryWorkflow.class, options)
-                            .run(new NotificationDeliveryInput(
-                                id.toString(), req.userId(), scheduledAt,
-                                req.title(), req.body(), 5));
-                    } catch (Exception e) {
-                        // T043: Temporal workflow start failed — roll back the orphaned schedule row
-                        // so no non-durable schedule remains (FR-001, FR-006).
-                        repository.delete(id)
-                            .onComplete(delAr -> {
-                                if (delAr.succeeded()) {
-                                    System.out.println("Rolled back orphaned notification " + id
-                                        + " after Temporal workflow start failure");
-                                } else {
-                                    System.err.println("Failed to roll back orphaned notification " + id
-                                        + ": " + delAr.cause());
-                                }
-                            });
-                        return Future.failedFuture(e);
-                    }
-                    return Future.succeededFuture();
-                })
+            if (idempotencyKey == null) {
+                insertAndStart(rc, req, scheduledAt, channel, null);
+                return;
+            }
+
+            repository.findByUserIdAndIdempotencyKey(req.userId(), idempotencyKey)
                 .onComplete(ar -> {
-                    if (ar.succeeded()) {
-                        ObjectNode resp = mapper.createObjectNode();
-                        resp.put("id", id.toString());
-                        resp.put("userId", req.userId());
-                        resp.put("title", req.title());
-                        resp.put("body", req.body());
-                        resp.put("scheduledAt", scheduledAt.toString());
-                        resp.put("status", "scheduled");
-                        resp.put("channel", channel);
-                        sendJson(rc, 201, resp);
+                    if (ar.failed()) {
+                        sendError(rc, 500, "Query failed: " + ar.cause().getMessage());
+                    } else if (ar.result().isPresent()) {
+                        sendJson(rc, 200, toResponse(ar.result().get()));
                     } else {
-                        sendError(rc, 500, "Failed to schedule notification: " + ar.cause().getMessage());
+                        insertAndStart(rc, req, scheduledAt, channel, idempotencyKey);
                     }
                 });
         } catch (Exception e) {
@@ -181,7 +169,82 @@ public class NotificationVerticle extends AbstractVerticle {
         }
     }
 
-    /* ---------- T019: GET list ---------- */
+    private void insertAndStart(RoutingContext rc, ScheduleRequest req, Instant scheduledAt,
+                                String channel, String idempotencyKey) {
+        UUID id = UUID.randomUUID();
+        String temporalWorkflowId = "notification-" + id;
+
+        repository.insert(id, req.userId(), req.title(), req.body(),
+            scheduledAt, channel, temporalWorkflowId, idempotencyKey)
+            .onComplete(ar -> {
+                if (ar.failed()) {
+                    sendError(rc, 500, "Failed to persist notification: " + ar.cause().getMessage());
+                    return;
+                }
+                if (!ar.result()) {
+                    // Unique partial index lost the race: return the existing row.
+                    if (idempotencyKey != null) {
+                        repository.findByUserIdAndIdempotencyKey(req.userId(), idempotencyKey)
+                            .onComplete(existing -> {
+                                if (existing.succeeded() && existing.result().isPresent()) {
+                                    sendJson(rc, 200, toResponse(existing.result().get()));
+                                } else {
+                                    sendError(rc, 500, "Failed to resolve idempotent notification");
+                                }
+                            });
+                    } else {
+                        sendError(rc, 500, "Duplicate notification");
+                    }
+                    return;
+                }
+                startWorkflow(rc, id, temporalWorkflowId, req, scheduledAt, channel);
+            });
+    }
+
+    private void startWorkflow(RoutingContext rc, UUID id, String temporalWorkflowId,
+                               ScheduleRequest req, Instant scheduledAt, String channel) {
+        WorkflowOptions options = WorkflowOptions.newBuilder()
+            .setWorkflowId(temporalWorkflowId)
+            .setTaskQueue("notification-delivery-task-queue")
+            .build();
+        NotificationDeliveryWorkflow workflow = workflowClient.newWorkflowStub(
+            NotificationDeliveryWorkflow.class, options);
+        NotificationDeliveryInput input = new NotificationDeliveryInput(
+            id.toString(), req.userId(), scheduledAt, req.title(), req.body(),
+            DEFAULT_MAX_ATTEMPTS);
+
+        // WorkflowStub.start() returns immediately; run it off the event loop so
+        // the gRPC call cannot block the HTTP server.
+        vertx.executeBlocking(() -> {
+            WorkflowStub.fromTyped(workflow).start(input);
+            return null;
+        }).onComplete(ar -> {
+            if (ar.succeeded()) {
+                NotificationRepository.NotificationRow row =
+                    new NotificationRepository.NotificationRow(
+                        id, req.userId(), req.title(), req.body(), scheduledAt,
+                        "scheduled", channel, 0, DEFAULT_MAX_ATTEMPTS,
+                        Instant.now(), null, null, temporalWorkflowId);
+                log.info("scheduled", "notificationId", id, "userId", req.userId(),
+                    "scheduledAt", scheduledAt);
+                sendJson(rc, 201, toResponse(row));
+            } else {
+                log.error("schedule_failed", ar.cause(), "notificationId", id,
+                    "userId", req.userId());
+                // Roll back the orphaned schedule so no non-durable row remains.
+                repository.delete(id).onComplete(delAr -> {
+                    if (delAr.failed()) {
+                        System.err.println("Failed to roll back orphaned notification " + id
+                            + ": " + delAr.cause());
+                    }
+                    sendError(rc, 503, "Temporal unavailable; no durable schedule was created: "
+                        + ar.cause().getMessage());
+                });
+            }
+        });
+    }
+
+    /* ---------- GET list ---------- */
     private void listNotifications(RoutingContext rc) {
         String userId = rc.request().getParam("userId");
         if (userId == null || userId.isBlank()) {
@@ -221,69 +284,82 @@ public class NotificationVerticle extends AbstractVerticle {
 
     /* ---------- GET detail ---------- */
     private void getNotification(RoutingContext rc) {
-        String idStr = rc.pathParam("id");
-        try {
-            UUID id = UUID.fromString(idStr);
-            // Fetch scheduled row by id; reuse findByUserIdAndStatus is insufficient here.
-            // Simplest: find across statuses for this id via pending query not exposed;
-            // return not found placeholder per contract (200 when found).
-            repository.findPendingDelivery()
-                .compose(rows -> {
-                    java.util.Optional<NotificationRepository.NotificationRow> found =
-                        rows.stream().filter(r -> r.id().equals(id)).findFirst();
-                    if (found.isPresent()) {
-                        return Future.succeededFuture(found.get());
-                    }
-                    return Future.failedFuture(new NotFoundException());
-                })
-                .onComplete(ar -> {
-                    if (ar.succeeded()) {
-                        sendJson(rc, 200, toResponse(ar.result()));
-                    } else {
-                        sendError(rc, 404, "Notification not found");
-                    }
-                });
-        } catch (IllegalArgumentException e) {
-            sendError(rc, 404, "Notification not found");
+        UUID id = parseId(rc);
+        if (id == null) {
+            return;
         }
+        repository.findById(id)
+            .onComplete(ar -> {
+                if (ar.succeeded() && ar.result().isPresent()) {
+                    sendJson(rc, 200, toResponse(ar.result().get()));
+                } else if (ar.succeeded()) {
+                    sendError(rc, 404, "Notification not found");
+                } else {
+                    sendError(rc, 500, "Query failed: " + ar.cause().getMessage());
+                }
+            });
     }
 
-    /* ---------- T023: DELETE cancel ---------- */
+    /* ---------- DELETE cancel ---------- */
     private void cancelNotification(RoutingContext rc) {
-        String idStr = rc.pathParam("id");
-        UUID id;
-        try {
-            id = UUID.fromString(idStr);
-        } catch (IllegalArgumentException e) {
-            sendError(rc, 404, "Notification not found");
+        UUID id = parseId(rc);
+        if (id == null) {
             return;
         }
 
-        // FR-007: reject cancellation if status is not 'scheduled'
-        repository.cancel(id)
-            .onComplete(ar -> {
-                if (ar.succeeded() && ar.result()) {
-                    // T025: send cancel signal to the Temporal workflow
-                    String temporalWorkflowId = "notification-" + id;
-                    try {
-                        NotificationDeliveryWorkflow workflow =
-                            workflowClient.newWorkflowStub(
-                                NotificationDeliveryWorkflow.class,
-                                WorkflowOptions.newBuilder()
-                                    .setWorkflowId(temporalWorkflowId)
-                                    .setTaskQueue("notification-delivery-task-queue")
-                                    .build());
-                        workflow.cancel();
-                    } catch (Exception ignored) {
-                        // Workflow may already be complete/terminal; cancel is best-effort
+        repository.findById(id).onComplete(ar -> {
+            if (ar.failed()) {
+                sendError(rc, 500, "Query failed: " + ar.cause().getMessage());
+                return;
+            }
+            if (ar.result().isEmpty()) {
+                sendError(rc, 404, "Notification not found");
+                return;
+            }
+            NotificationRepository.NotificationRow row = ar.result().get();
+            if (!"scheduled".equals(row.status()) && !"sending".equals(row.status())) {
+                sendError(rc, 400, "Notification not in cancellable state");
+                return;
+            }
+
+            // Serialize the cancel update + signal against the push activity so
+            // either cancel wins (before write) or delivered wins (after write).
+            vertx.executeBlocking(() -> {
+                ReentrantLock lock = lockRegistry.lock(id);
+                try {
+                    boolean cancelled = repository.cancel(id)
+                        .toCompletionStage().toCompletableFuture().join();
+                    if (cancelled) {
+                        String workflowId = row.temporalWorkflowId() != null
+                            ? row.temporalWorkflowId() : "notification-" + id;
+                        try {
+                            NotificationDeliveryWorkflow workflow =
+                                workflowClient.newWorkflowStub(
+                                    NotificationDeliveryWorkflow.class,
+                                    WorkflowOptions.newBuilder()
+                                        .setWorkflowId(workflowId)
+                                        .setTaskQueue("notification-delivery-task-queue")
+                                        .build());
+                            workflow.cancel();
+                        } catch (Exception ignored) {
+                            // Workflow may already be complete; DB status is the source of truth.
+                        }
                     }
+                    return cancelled;
+                } finally {
+                    lockRegistry.unlock(id);
+                }
+            }).onComplete(cancelAr -> {
+                if (cancelAr.failed()) {
+                    sendError(rc, 500, "Cancel failed: " + cancelAr.cause().getMessage());
+                } else if (cancelAr.result()) {
+                    log.info("cancelled", "notificationId", id, "userId", row.userId());
                     rc.response().setStatusCode(204).end();
-                } else if (ar.succeeded()) {
-                    sendError(rc, 400, "Notification not in cancellable state");
                 } else {
-                    sendError(rc, 500, "Cancel failed: " + ar.cause().getMessage());
+                    sendError(rc, 400, "Notification not in cancellable state");
                 }
             });
+        });
     }
 
     /* ---------- GET stats ---------- */
@@ -313,7 +389,7 @@ public class NotificationVerticle extends AbstractVerticle {
             });
     }
 
-    /* ---------- T027/T028: WebSocket endpoint ---------- */
+    /* ---------- WebSocket endpoint ---------- */
     private void websocketHandler(RoutingContext rc) {
         String userId = rc.request().getParam("userId");
         if (userId == null || userId.isBlank()) {
@@ -323,23 +399,67 @@ public class NotificationVerticle extends AbstractVerticle {
         rc.request().toWebSocket(ar -> {
             if (ar.succeeded()) {
                 ServerWebSocket ws = ar.result();
-                // T028: register session for userId, unregister on close
                 sessionManager.register(userId, ws);
                 ws.handler(buffer -> {
-                    // echo/ignore client messages; server pushes notifications
+                    // Client messages are ignored; the server only pushes.
                 });
                 ws.closeHandler(v -> sessionManager.unregister(userId));
+                signalReconnect(userId);
             } else {
                 rc.response().setStatusCode(400).end();
             }
         });
     }
 
-    /* Helpers */
+    /** Reconnect short-circuits the workflow backoff for pending notifications. */
+    private void signalReconnect(String userId) {
+        repository.findNonTerminalByUserId(userId).onComplete(ar -> {
+            if (ar.failed()) {
+                return;
+            }
+            for (NotificationRepository.NotificationRow row : ar.result()) {
+                String workflowId = row.temporalWorkflowId();
+                if (workflowId == null) {
+                    continue;
+                }
+                vertx.executeBlocking(() -> {
+                    try {
+                        NotificationDeliveryWorkflow workflow =
+                            workflowClient.newWorkflowStub(
+                                NotificationDeliveryWorkflow.class,
+                                WorkflowOptions.newBuilder()
+                                    .setWorkflowId(workflowId)
+                                    .setTaskQueue("notification-delivery-task-queue")
+                                    .build());
+                        workflow.reconnect();
+                    } catch (Exception ignored) {
+                        // Workflow may have completed between the query and the signal.
+                    }
+                    return null;
+                });
+            }
+        });
+    }
+
+    private void health(RoutingContext rc) {
+        ObjectNode resp = mapper.createObjectNode();
+        resp.put("status", "UP");
+        sendJson(rc, 200, resp);
+    }
+
+    private UUID parseId(RoutingContext rc) {
+        try {
+            return UUID.fromString(rc.pathParam("id"));
+        } catch (Exception e) {
+            sendError(rc, 404, "Notification not found");
+            return null;
+        }
+    }
+
     private void sendJson(RoutingContext rc, int status, ObjectNode body) {
         rc.response().setStatusCode(status)
             .putHeader("Content-Type", "application/json")
-            .end(mapper.valueToTree(body).toString());
+            .end(body.toString());
     }
 
     private void sendJsonArray(RoutingContext rc, int status,
@@ -364,9 +484,12 @@ public class NotificationVerticle extends AbstractVerticle {
         n.put("scheduledAt", r.scheduledAt() != null ? r.scheduledAt().toString() : null);
         n.put("status", r.status());
         n.put("channel", r.channel());
+        n.put("attempts", r.attempts());
+        n.put("maxAttempts", r.maxAttempts());
         n.put("createdAt", r.createdAt() != null ? r.createdAt().toString() : null);
         n.put("deliveredAt", r.deliveredAt() != null ? r.deliveredAt().toString() : null);
         n.put("errorMessage", r.errorMessage());
+        n.put("temporalWorkflowId", r.temporalWorkflowId());
         return n;
     }
 
@@ -381,6 +504,4 @@ public class NotificationVerticle extends AbstractVerticle {
             rc.response().setStatusCode(status).end(message);
         }
     }
-
-    private static class NotFoundException extends RuntimeException {}
 }

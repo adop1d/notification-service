@@ -9,6 +9,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -20,6 +21,11 @@ import io.vertx.core.Future;
  * and results are returned as Vert.x Futures.
  */
 public class NotificationRepository {
+
+    private static final String COLUMNS =
+        "id, user_id, title, body, scheduled_at, status, channel, " +
+        "attempts, max_attempts, created_at, delivered_at, error_message, " +
+        "temporal_workflow_id";
 
     private final String url;
     private final String user;
@@ -37,16 +43,18 @@ public class NotificationRepository {
 
     /**
      * Insert a new notification with status 'scheduled'.
+     * Returns false when the (user_id, idempotency_key) partial unique index
+     * already holds a row, so the caller can return the existing notification.
      */
-    public Future<Void> insert(UUID id, String userId, String title, String body,
-                               Instant scheduledAt, String channel,
-                               String temporalWorkflowId) {
+    public Future<Boolean> insert(UUID id, String userId, String title, String body,
+                                  Instant scheduledAt, String channel,
+                                  String temporalWorkflowId, String idempotencyKey) {
         return Future.fromCompletionStage(
             CompletableFuture.supplyAsync(() -> {
                 String sql = "INSERT INTO notifications " +
                     "(id, user_id, title, body, scheduled_at, status, channel, " +
-                    "attempts, max_attempts, created_at, temporal_workflow_id) " +
-                    "VALUES (?, ?, ?, ?, ?, 'scheduled', ?, 0, 5, now(), ?)";
+                    "attempts, max_attempts, created_at, temporal_workflow_id, idempotency_key) " +
+                    "VALUES (?, ?, ?, ?, ?, 'scheduled', ?, 0, 5, now(), ?, ?)";
                 try (Connection conn = connection();
                      PreparedStatement ps = conn.prepareStatement(sql)) {
                     ps.setObject(1, id);
@@ -56,8 +64,55 @@ public class NotificationRepository {
                     ps.setTimestamp(5, Timestamp.from(scheduledAt));
                     ps.setString(6, channel);
                     ps.setString(7, temporalWorkflowId);
+                    ps.setString(8, idempotencyKey);
                     ps.executeUpdate();
-                    return null;
+                    return true;
+                } catch (SQLException e) {
+                    if ("23505".equals(e.getSQLState())) {
+                        return false;
+                    }
+                    throw new RuntimeException(e);
+                }
+            })
+        );
+    }
+
+    /**
+     * Find a notification by id regardless of status.
+     */
+    public Future<Optional<NotificationRow>> findById(UUID id) {
+        return Future.fromCompletionStage(
+            CompletableFuture.supplyAsync(() -> {
+                String sql = "SELECT " + COLUMNS + " FROM notifications WHERE id = ?";
+                try (Connection conn = connection();
+                     PreparedStatement ps = conn.prepareStatement(sql)) {
+                    ps.setObject(1, id);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
+                    }
+                } catch (SQLException e) {
+                    throw new RuntimeException(e);
+                }
+            })
+        );
+    }
+
+    /**
+     * Find the notification for a (user_id, idempotency_key) pair.
+     */
+    public Future<Optional<NotificationRow>> findByUserIdAndIdempotencyKey(String userId,
+                                                                          String idempotencyKey) {
+        return Future.fromCompletionStage(
+            CompletableFuture.supplyAsync(() -> {
+                String sql = "SELECT " + COLUMNS + " FROM notifications " +
+                    "WHERE user_id = ? AND idempotency_key = ?";
+                try (Connection conn = connection();
+                     PreparedStatement ps = conn.prepareStatement(sql)) {
+                    ps.setString(1, userId);
+                    ps.setString(2, idempotencyKey);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
+                    }
                 } catch (SQLException e) {
                     throw new RuntimeException(e);
                 }
@@ -73,9 +128,7 @@ public class NotificationRepository {
         return Future.fromCompletionStage(
             CompletableFuture.supplyAsync(() -> {
                 List<NotificationRow> rows = new ArrayList<>();
-                String sql = "SELECT id, user_id, title, body, scheduled_at, status, channel, " +
-                    "attempts, max_attempts, created_at, delivered_at, error_message, " +
-                    "temporal_workflow_id FROM notifications WHERE user_id = ?";
+                String sql = "SELECT " + COLUMNS + " FROM notifications WHERE user_id = ?";
                 List<Object> params = new ArrayList<>();
                 params.add(userId);
                 if (status != null && !status.isBlank()) {
@@ -102,6 +155,34 @@ public class NotificationRepository {
     }
 
     /**
+     * Find notifications still eligible for delivery for a user:
+     * status IN ('scheduled', 'sending', 'failed'). Used on reconnect to
+     * signal their workflows.
+     */
+    public Future<List<NotificationRow>> findNonTerminalByUserId(String userId) {
+        return Future.fromCompletionStage(
+            CompletableFuture.supplyAsync(() -> {
+                List<NotificationRow> rows = new ArrayList<>();
+                String sql = "SELECT " + COLUMNS + " FROM notifications " +
+                    "WHERE user_id = ? AND status IN ('scheduled', 'sending', 'failed') " +
+                    "ORDER BY scheduled_at ASC";
+                try (Connection conn = connection();
+                     PreparedStatement ps = conn.prepareStatement(sql)) {
+                    ps.setString(1, userId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            rows.add(mapRow(rs));
+                        }
+                    }
+                } catch (SQLException e) {
+                    throw new RuntimeException(e);
+                }
+                return rows;
+            })
+        );
+    }
+
+    /**
      * Find notifications by user id within a scheduled_at date range.
      * Uses the (scheduled_at, status) index.
      */
@@ -111,9 +192,7 @@ public class NotificationRepository {
         return Future.fromCompletionStage(
             CompletableFuture.supplyAsync(() -> {
                 List<NotificationRow> rows = new ArrayList<>();
-                String sql = "SELECT id, user_id, title, body, scheduled_at, status, channel, " +
-                    "attempts, max_attempts, created_at, delivered_at, error_message, " +
-                    "temporal_workflow_id FROM notifications WHERE user_id = ? " +
+                String sql = "SELECT " + COLUMNS + " FROM notifications WHERE user_id = ? " +
                     "AND scheduled_at >= ? AND scheduled_at <= ? ORDER BY scheduled_at ASC";
                 try (Connection conn = connection();
                      PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -155,14 +234,15 @@ public class NotificationRepository {
     }
 
     /**
-     * Cancel a notification: set status to 'cancelled'. Only allowed when status is 'scheduled'.
-     * Returns true if a row was updated, false if not found or not cancellable.
+     * Cancel a notification: set status to 'cancelled'. Only allowed while the
+     * notification is 'scheduled' or 'sending' (FR-007); delivered, failed and
+     * cancelled are rejected. Returns true if a row was updated.
      */
     public Future<Boolean> cancel(UUID id) {
         return Future.fromCompletionStage(
             CompletableFuture.supplyAsync(() -> {
                 String sql = "UPDATE notifications SET status = 'cancelled' " +
-                    "WHERE id = ? AND status = 'scheduled'";
+                    "WHERE id = ? AND status IN ('scheduled', 'sending')";
                 try (Connection conn = connection();
                      PreparedStatement ps = conn.prepareStatement(sql)) {
                     ps.setObject(1, id);
@@ -182,7 +262,8 @@ public class NotificationRepository {
         return Future.fromCompletionStage(
             CompletableFuture.supplyAsync(() -> {
                 String sql = "UPDATE notifications SET status = 'sending', " +
-                    "attempts = attempts + 1 WHERE id = ? AND status IN ('scheduled', 'failed')";
+                    "attempts = attempts + 1 WHERE id = ? " +
+                    "AND status IN ('scheduled', 'sending', 'failed')";
                 try (Connection conn = connection();
                      PreparedStatement ps = conn.prepareStatement(sql)) {
                     ps.setObject(1, id);
@@ -196,20 +277,37 @@ public class NotificationRepository {
     }
 
     /**
-     * Persist delivery outcome: status 'delivered' or 'failed' with delivered_at.
+     * Persist delivery outcome. delivered_at is set only when status is
+     * 'delivered'; error_message only when status is 'failed' (never attempt
+     * counters or cancellation notices).
      */
     public Future<Void> persistDelivery(UUID id, String status, Instant deliveredAt,
                                         String errorMessage) {
         return Future.fromCompletionStage(
             CompletableFuture.supplyAsync(() -> {
-                String sql = "UPDATE notifications SET status = ?, delivered_at = ?," +
-                    " error_message = ? WHERE id = ?";
+                String sql;
+                if ("delivered".equals(status)) {
+                    sql = "UPDATE notifications SET status = 'delivered', " +
+                        "delivered_at = ?, error_message = NULL WHERE id = ?";
+                } else if ("failed".equals(status)) {
+                    sql = "UPDATE notifications SET status = 'failed', " +
+                        "delivered_at = NULL, error_message = ? WHERE id = ?";
+                } else {
+                    sql = "UPDATE notifications SET status = ?, " +
+                        "delivered_at = NULL, error_message = NULL WHERE id = ?";
+                }
                 try (Connection conn = connection();
                      PreparedStatement ps = conn.prepareStatement(sql)) {
-                    ps.setString(1, status);
-                    ps.setTimestamp(2, deliveredAt != null ? Timestamp.from(deliveredAt) : null);
-                    ps.setString(3, errorMessage);
-                    ps.setObject(4, id);
+                    if ("delivered".equals(status)) {
+                        ps.setTimestamp(1, deliveredAt != null ? Timestamp.from(deliveredAt) : null);
+                        ps.setObject(2, id);
+                    } else if ("failed".equals(status)) {
+                        ps.setString(1, errorMessage);
+                        ps.setObject(2, id);
+                    } else {
+                        ps.setString(1, status);
+                        ps.setObject(2, id);
+                    }
                     ps.executeUpdate();
                     return null;
                 } catch (SQLException e) {
@@ -227,9 +325,7 @@ public class NotificationRepository {
         return Future.fromCompletionStage(
             CompletableFuture.supplyAsync(() -> {
                 List<NotificationRow> rows = new ArrayList<>();
-                String sql = "SELECT id, user_id, title, body, scheduled_at, status, channel, " +
-                    "attempts, max_attempts, created_at, delivered_at, error_message, " +
-                    "temporal_workflow_id FROM notifications " +
+                String sql = "SELECT " + COLUMNS + " FROM notifications " +
                     "WHERE status IN ('sending', 'scheduled') AND delivered_at IS NULL " +
                     "ORDER BY scheduled_at ASC";
                 try (Connection conn = connection();

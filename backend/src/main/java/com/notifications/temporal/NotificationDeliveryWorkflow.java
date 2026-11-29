@@ -4,12 +4,10 @@ import io.temporal.workflow.WorkflowInterface;
 import io.temporal.workflow.WorkflowMethod;
 import io.temporal.workflow.SignalMethod;
 
-import java.time.Instant;
-
 /**
  * Temporal workflow orchestrating the delivery lifecycle of a single notification.
  * States: scheduled -> (timer fires) -> check connection -> push -> persist delivery,
- * with retry/backoff on failure and external cancel signal support.
+ * with retry/backoff on failure and external cancel/reconnect signals.
  */
 @WorkflowInterface
 public interface NotificationDeliveryWorkflow {
@@ -19,5 +17,7 @@ public interface NotificationDeliveryWorkflow {
 
     @SignalMethod
     void cancel();
-}
 
+    @SignalMethod
+    void reconnect();
+}

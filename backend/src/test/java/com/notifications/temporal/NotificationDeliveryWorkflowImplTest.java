@@ -1,11 +1,9 @@
 package com.notifications.temporal;
 
-import com.notifications.temporal.activities.CheckConnectionActivity;
-import com.notifications.temporal.activities.PersistDeliveryActivity;
-import com.notifications.temporal.activities.PushWebSocketActivity;
-import com.notifications.temporal.activities.RetryWithBackoffActivity;
-import com.notifications.temporal.activities.WaitUntilScheduledActivity;
-import io.vertx.core.Future;
+import com.notifications.temporal.activities.CheckConnectionActivityIntf;
+import com.notifications.temporal.activities.PersistDeliveryActivityIntf;
+import com.notifications.temporal.activities.PushWebSocketActivityIntf;
+import com.notifications.temporal.activities.RetryWithBackoffActivityIntf;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.DisplayName;
 
@@ -15,57 +13,70 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * T021: Unit test for cancel signal handling in NotificationDeliveryWorkflowImpl.
- * Verifies cancel signal cancels workflow; cancelled notification never delivered or retried.
+ * Unit tests for cancel/reconnect handling in NotificationDeliveryWorkflowImpl.
  */
 class NotificationDeliveryWorkflowImplTest {
 
-    private static class TestWaitUntilScheduledActivity extends WaitUntilScheduledActivity {
-        boolean waitCalled = false;
-        @Override
-        public Future<Void> waitUntil(java.time.Instant scheduledAt) {
-            waitCalled = true;
-            return Future.succeededFuture();
-        }
-    }
-
-    private static class TestCheckConnectionActivity extends CheckConnectionActivity {
+    private static class TestCheckConnectionActivity implements CheckConnectionActivityIntf {
         boolean connected = false;
-        public TestCheckConnectionActivity(boolean connected) { super(null); this.connected = connected; }
+        public TestCheckConnectionActivity(boolean connected) { this.connected = connected; }
         @Override
         public boolean checkConnection(String userId) { return connected; }
     }
 
-    private static class TestPushWebSocketActivity extends PushWebSocketActivity {
+    private static class TestPushWebSocketActivity implements PushWebSocketActivityIntf {
         boolean pushCalled = false;
-        public TestPushWebSocketActivity() { super((userId, message) -> {}); }
+        boolean result = true;
         @Override
-        public void pushNotification(String userId, String title, String body, String deliveredAt) {
+        public boolean pushNotification(String notificationId, String userId, String title,
+                                        String body, String scheduledAt, String deliveredAt) {
             pushCalled = true;
+            return result;
         }
     }
 
-    private static class TestPersistDeliveryActivity extends PersistDeliveryActivity {
+    private static class TestPersistDeliveryActivity implements PersistDeliveryActivityIntf {
         String lastStatus = null;
         String lastError = null;
-        public TestPersistDeliveryActivity() { super(null); }
+        int markSendingCount = 0;
         @Override
-        public Future<Void> persistDelivery(String notificationId, String status,
-                                            String deliveredAt, String errorMessage) {
+        public void markSending(String notificationId) {
+            markSendingCount++;
+        }
+        @Override
+        public void persistDelivery(String notificationId, String status,
+                                   String deliveredAt, String errorMessage) {
             this.lastStatus = status;
             this.lastError = errorMessage;
-            return Future.succeededFuture();
         }
     }
 
-    private static class TestRetryWithBackoffActivity extends RetryWithBackoffActivity {
-        boolean retryCalled = false;
-        public TestRetryWithBackoffActivity() { super(1L); }
+    private static class TestRetryWithBackoffActivity implements RetryWithBackoffActivityIntf {
         @Override
-        public boolean retryWithBackoff(String userId, String title, String body, int maxAttempts) {
-            retryCalled = true;
-            return false;
+        public long calculateBackoffMs(int attempt) {
+            return 0;
         }
+    }
+
+    private static NotificationDeliveryWorkflowImpl workflow(
+        boolean connected, TestPushWebSocketActivity push,
+        TestPersistDeliveryActivity persist) {
+        return new NotificationDeliveryWorkflowImpl(
+            new TestCheckConnectionActivity(connected),
+            push,
+            persist,
+            new TestRetryWithBackoffActivity()) {
+            @Override
+            boolean awaitReconnectOrCancel(java.time.Duration timeout) {
+                return false;
+            }
+        };
+    }
+
+    private static NotificationDeliveryInput input(int maxAttempts) {
+        return new NotificationDeliveryInput(
+            UUID.randomUUID().toString(), "user-1", Instant.now().plusSeconds(60),
+            "title", "body", maxAttempts);
     }
 
     @Test
@@ -73,30 +84,14 @@ class NotificationDeliveryWorkflowImplTest {
     void cancelPreventsDelivery() {
         TestPersistDeliveryActivity persistActivity = new TestPersistDeliveryActivity();
         TestPushWebSocketActivity pushActivity = new TestPushWebSocketActivity();
-        TestRetryWithBackoffActivity retryActivity = new TestRetryWithBackoffActivity();
+        NotificationDeliveryWorkflowImpl workflow = workflow(true, pushActivity, persistActivity);
 
-        NotificationDeliveryWorkflowImpl workflow = new NotificationDeliveryWorkflowImpl(
-            new TestWaitUntilScheduledActivity(),
-            new TestCheckConnectionActivity(true),
-            pushActivity,
-            persistActivity,
-            retryActivity);
-
-        UUID notificationId = UUID.randomUUID();
-        Instant future = Instant.now().plusSeconds(60);
-        NotificationDeliveryInput input = new NotificationDeliveryInput(
-            notificationId.toString(), "user-1", future, "title", "body", 5);
-
-        // Simulate cancel signal arriving before delivery
         workflow.cancel();
-        // Invoke deliver directly (cancelled path)
-        workflow.deliver(input);
+        workflow.deliver(input(5));
 
-        // Cancel should mark status cancelled, not delivered
-        assertEquals("cancelled", persistActivity.lastStatus,
-            "Cancelled notification should have status cancelled");
+        assertEquals("cancelled", persistActivity.lastStatus);
         assertFalse(pushActivity.pushCalled, "Push should not be called after cancel");
-        assertFalse(retryActivity.retryCalled, "Retry should not be called after cancel");
+        assertEquals(0, persistActivity.markSendingCount);
     }
 
     @Test
@@ -104,51 +99,27 @@ class NotificationDeliveryWorkflowImplTest {
     void cancelledNoPushEvenIfConnected() {
         TestPersistDeliveryActivity persistActivity = new TestPersistDeliveryActivity();
         TestPushWebSocketActivity pushActivity = new TestPushWebSocketActivity();
-
-        NotificationDeliveryWorkflowImpl workflow = new NotificationDeliveryWorkflowImpl(
-            new TestWaitUntilScheduledActivity(),
-            new TestCheckConnectionActivity(true),
-            pushActivity,
-            persistActivity,
-            new TestRetryWithBackoffActivity());
-
-        UUID notificationId = UUID.randomUUID();
-        Instant future = Instant.now().plusSeconds(60);
-        NotificationDeliveryInput input = new NotificationDeliveryInput(
-            notificationId.toString(), "user-1", future, "title", "body", 5);
+        NotificationDeliveryWorkflowImpl workflow = workflow(true, pushActivity, persistActivity);
 
         workflow.cancel();
-        workflow.deliver(input);
+        workflow.deliver(input(5));
 
-        assertEquals("cancelled", persistActivity.lastStatus,
-            "Cancelled notification should have status cancelled");
-        assertFalse(pushActivity.pushCalled, "Push should not be called after cancel");
+        assertEquals("cancelled", persistActivity.lastStatus);
+        assertFalse(pushActivity.pushCalled);
     }
 
     @Test
     @DisplayName("Retry exhaustion marks notification as failed after max attempts when always offline")
     void retryExhaustionMarksFailed() {
         TestPersistDeliveryActivity persistActivity = new TestPersistDeliveryActivity();
+        NotificationDeliveryWorkflowImpl workflow = workflow(false,
+            new TestPushWebSocketActivity(), persistActivity);
 
-        NotificationDeliveryWorkflowImpl workflow = new NotificationDeliveryWorkflowImpl(
-            new TestWaitUntilScheduledActivity(),
-            new TestCheckConnectionActivity(false), // always offline
-            new TestPushWebSocketActivity(),
-            persistActivity,
-            new TestRetryWithBackoffActivity());
+        workflow.deliver(input(2));
 
-        UUID notificationId = UUID.randomUUID();
-        Instant future = Instant.now().plusSeconds(60);
-        NotificationDeliveryInput input = new NotificationDeliveryInput(
-            notificationId.toString(), "user-1", future, "title", "body", 2);
-
-        workflow.deliver(input);
-
-        // After max attempts, status should be failed
-        assertEquals("failed", persistActivity.lastStatus,
-            "Notification should be marked failed after max attempts");
-        assertTrue(persistActivity.lastError.contains("max attempts exhausted"),
-            "Error message should indicate exhaustion");
+        assertEquals("failed", persistActivity.lastStatus);
+        assertTrue(persistActivity.lastError.contains("max attempts exhausted"));
+        assertEquals(2, persistActivity.markSendingCount);
     }
 
     @Test
@@ -156,24 +127,35 @@ class NotificationDeliveryWorkflowImplTest {
     void connectedUserGetsDelivered() {
         TestPersistDeliveryActivity persistActivity = new TestPersistDeliveryActivity();
         TestPushWebSocketActivity pushActivity = new TestPushWebSocketActivity();
+        NotificationDeliveryWorkflowImpl workflow = workflow(true, pushActivity, persistActivity);
 
+        workflow.deliver(input(3));
+
+        assertTrue(pushActivity.pushCalled, "Push should be called when connected");
+        assertEquals(1, persistActivity.markSendingCount);
+        assertNotEquals("failed", persistActivity.lastStatus);
+    }
+
+    @Test
+    @DisplayName("Reconnect during backoff triggers an immediate retry")
+    void reconnectTriggersImmediateRetry() {
+        TestPersistDeliveryActivity persistActivity = new TestPersistDeliveryActivity();
+        TestPushWebSocketActivity pushActivity = new TestPushWebSocketActivity();
         NotificationDeliveryWorkflowImpl workflow = new NotificationDeliveryWorkflowImpl(
-            new TestWaitUntilScheduledActivity(),
-            new TestCheckConnectionActivity(true), // connected
+            new TestCheckConnectionActivity(false),
             pushActivity,
             persistActivity,
-            new TestRetryWithBackoffActivity());
+            new TestRetryWithBackoffActivity()) {
+            @Override
+            boolean awaitReconnectOrCancel(java.time.Duration timeout) {
+                reconnect();
+                return true;
+            }
+        };
 
-        UUID notificationId = UUID.randomUUID();
-        Instant future = Instant.now().plusSeconds(60);
-        NotificationDeliveryInput input = new NotificationDeliveryInput(
-            notificationId.toString(), "user-1", future, "title", "body", 3);
+        workflow.deliver(input(1));
 
-        workflow.deliver(input);
-
-        // Connected user: delivered immediately on first attempt
-        assertEquals("delivered", persistActivity.lastStatus,
-            "Connected user should get delivered immediately");
-        assertTrue(pushActivity.pushCalled, "Push should be called when connected");
+        assertEquals(1, persistActivity.markSendingCount);
+        assertEquals("failed", persistActivity.lastStatus);
     }
 }

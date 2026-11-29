@@ -19,7 +19,7 @@ public class OpenAPIHandler extends AbstractVerticle {
 
     private static final String CONTRACT_PATH_ENV = "OPENAPI_CONTRACT_PATH";
     private static final String DEFAULT_CONTRACT_PATH =
-        "specs/001-scheduled-notifications/contracts/openapi.yaml";
+        "specs/002-add-temporal-durable-delivery/contracts/openapi.yaml";
 
     private final String contractPath =
         (System.getenv(CONTRACT_PATH_ENV) != null && !System.getenv(CONTRACT_PATH_ENV).isBlank())
@@ -53,18 +53,19 @@ public class OpenAPIHandler extends AbstractVerticle {
         res.putHeader("Content-Type", "application/yaml");
         try {
             Path path = Paths.get(contractPath);
-            if (!Files.exists(path)) {
-                // Fallback to classpath resource
-                var url = getClass().getClassLoader().getResource("contracts/openapi.yaml");
-                if (url != null) {
-                    res.end(Buffer.buffer(Files.readAllBytes(Paths.get(url.toURI()))));
-                } else {
-                    res.setStatusCode(404).end("OpenAPI contract not found");
-                }
+            if (Files.exists(path)) {
+                res.end(Buffer.buffer(Files.readAllBytes(path)));
                 return;
             }
-            byte[] content = Files.readAllBytes(path);
-            res.end(Buffer.buffer(content));
+            // Fallback to classpath resource (works inside the shaded jar).
+            try (var in = getClass().getClassLoader()
+                .getResourceAsStream("contracts/openapi.yaml")) {
+                if (in == null) {
+                    res.setStatusCode(404).end("OpenAPI contract not found");
+                    return;
+                }
+                res.end(Buffer.buffer(in.readAllBytes()));
+            }
         } catch (Exception e) {
             res.setStatusCode(500).end("Failed to read OpenAPI contract: " + e.getMessage());
         }

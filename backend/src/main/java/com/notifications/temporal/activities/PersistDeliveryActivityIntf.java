@@ -1,6 +1,5 @@
 package com.notifications.temporal.activities;
 
-import io.vertx.core.Future;
 import io.temporal.activity.ActivityInterface;
 import io.temporal.activity.ActivityMethod;
 
@@ -11,6 +10,9 @@ import io.temporal.activity.ActivityMethod;
 public interface PersistDeliveryActivityIntf {
 
     @ActivityMethod
-    Future<Void> persistDelivery(String notificationId, String status,
-                                 String deliveredAt, String errorMessage);
+    void markSending(String notificationId);
+
+    @ActivityMethod
+    void persistDelivery(String notificationId, String status,
+                         String deliveredAt, String errorMessage);
 }

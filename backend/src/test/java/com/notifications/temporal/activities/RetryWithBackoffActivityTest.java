@@ -6,34 +6,10 @@ import org.junit.jupiter.api.DisplayName;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * T011: Unit test for RetryWithBackoffActivity.
- * Verifies backoff between attempts and respects max_attempts (default 5).
+ * Unit test for RetryWithBackoffActivity.
+ * Verifies exponential backoff between attempts.
  */
 class RetryWithBackoffActivityTest {
-
-    @Test
-    @DisplayName("Returns false when max attempts exhausted (default 5)")
-    void retryExhaustedReturnsFalse() {
-        RetryWithBackoffActivity activity = new RetryWithBackoffActivity(1); // 1ms initial backoff for fast test
-        boolean delivered = activity.retryWithBackoff("user-1", "title", "body", 5);
-        assertFalse(delivered, "Should return false when max attempts exhausted");
-    }
-
-    @Test
-    @DisplayName("Returns false when maxAttempts is 0")
-    void zeroAttemptsReturnsFalse() {
-        RetryWithBackoffActivity activity = new RetryWithBackoffActivity(1);
-        assertFalse(activity.retryWithBackoff("user-1", "title", "body", 0),
-            "Should return false when maxAttempts is 0");
-    }
-
-    @Test
-    @DisplayName("Respects max_attempts parameter")
-    void respectsMaxAttempts() {
-        RetryWithBackoffActivity activity = new RetryWithBackoffActivity(1);
-        boolean delivered = activity.retryWithBackoff("user-1", "title", "body", 3);
-        assertFalse(delivered, "Should return false after 3 attempts");
-    }
 
     @Test
     @DisplayName("Calculates exponential backoff")

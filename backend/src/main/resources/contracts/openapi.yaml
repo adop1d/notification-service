@@ -1,0 +1,231 @@
+openapi: 3.0.3
+info:
+  title: Notification API
+  version: 1.1.0
+  description: |
+    Scheduled notifications with durable Temporal orchestration and WebSocket delivery.
+
+    Extends `specs/001-scheduled-notifications/contracts/openapi.yaml` with:
+    - optional `Idempotency-Key` on schedule requests,
+    - `temporalWorkflowId` in notification responses,
+    - the cancellation cutoff: a notification can be cancelled only until its push is written to the user's WebSocket.
+servers:
+  - url: /api/v1
+paths:
+  /notifications:
+    post:
+      summary: Schedule a notification
+      description: |
+        Creates a durable schedule and starts a delivery workflow. If `Idempotency-Key` is
+        supplied and a notification already exists for the same `userId` and key, the existing
+        notification is returned with `200` and no second workflow is started.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional client-generated key (1-255 chars) that makes retries safe.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleRequest'
+      responses:
+        '201':
+          description: Notification scheduled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationResponse'
+        '200':
+          description: Existing notification returned for a repeated Idempotency-Key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationResponse'
+        '400':
+          description: Invalid request (e.g., past scheduled_at, empty title or body)
+        '503':
+          description: Temporal unavailable; no durable schedule was created
+    get:
+      summary: List notifications for a user
+      parameters:
+        - name: userId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [scheduled, sending, delivered, failed, cancelled]
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: List of notifications
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NotificationResponse'
+  /notifications/{id}:
+    get:
+      summary: Get notification detail
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Notification detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationResponse'
+        '404':
+          description: Notification not found
+    delete:
+      summary: Cancel a scheduled notification
+      description: |
+        Cancels the durable schedule and signals the workflow. Cancellation is honored only
+        until the notification push is written to the user's WebSocket; once written, the
+        notification is delivered and the request is rejected.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Notification cancelled; it will never be delivered or retried
+        '400':
+          description: Notification is no longer cancellable (already delivered, already failed, or already cancelled)
+        '404':
+          description: Notification not found
+  /notifications/stats:
+    get:
+      summary: Get notification stats for a user
+      parameters:
+        - name: userId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Stats summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsResponse'
+components:
+  schemas:
+    ScheduleRequest:
+      type: object
+      required: [userId, title, body, scheduledAt, channel]
+      properties:
+        userId:
+          type: string
+          minLength: 1
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        body:
+          type: string
+          minLength: 1
+        scheduledAt:
+          type: string
+          format: date-time
+          description: Must be in the future.
+        channel:
+          type: string
+          default: websocket
+          enum: [websocket]
+    NotificationResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        scheduledAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [scheduled, sending, delivered, failed, cancelled]
+        channel:
+          type: string
+        attempts:
+          type: integer
+        maxAttempts:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        deliveredAt:
+          type: string
+          format: date-time
+          nullable: true
+        errorMessage:
+          type: string
+          nullable: true
+        temporalWorkflowId:
+          type: string
+          nullable: true
+          description: Durable workflow execution id; present once orchestration starts.
+    StatsResponse:
+      type: object
+      properties:
+        total:
+          type: integer
+        delivered:
+          type: integer
+        failed:
+          type: integer
+    DeliveryMessage:
+      type: object
+      description: |
+        Payload pushed over `GET /ws/notifications?userId={userId}` when a notification is delivered.
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        scheduledAt:
+          type: string
+          format: date-time
+        deliveredAt:
+          type: string
+          format: date-time

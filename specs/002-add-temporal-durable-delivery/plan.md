@@ -1,6 +1,6 @@
 # Implementation Plan: Durable Delivery via Temporal
 
-**Branch**: `002-add-temporal-durable-delivery` | **Date**: 2026-11-27 | **Spec**: [spec.md](spec.md)
+**Branch**: `002-add-temporal-durable-delivery` | **Date**: 2026-11-28 | **Spec**: [spec.md](spec.md)
 
 **Input**: Feature specification from `/specs/002-add-temporal-durable-delivery/spec.md`
 
@@ -8,27 +8,29 @@
 
 ## Summary
 
-Add Temporal as the durable orchestration layer for scheduled notifications, replacing best-effort delivery with durable workflow execution so schedules survive system restarts and crashes. A user schedules a notification for a future time; Temporal durably orchestrates the delivery lifecycle (wait until scheduled → check connection → push → persist → retry with backoff), with cancel signals that take precedence over in-flight delivery. Zero data loss for acknowledged schedules across restarts.
+Add Temporal as the durable orchestration layer for scheduled notifications, replacing best-effort delivery with durable workflow execution so schedules survive restarts and crashes. A user schedules a notification for a future time; Temporal runs the delivery lifecycle (wait until scheduled → check connection → push → persist → retry), with a cancel signal that wins until the push is written to the socket.
+
+Clarified 2026-11-28: delivery counts as on time within 5 seconds of `scheduledAt`; cancellation is final at the push write; schedule requests accept an optional `Idempotency-Key`; a reconnect signals the workflow for an immediate attempt; the deployment is a single backend instance and Redis cross-instance delivery is out of scope.
 
 ## Technical Context
 
 **Language/Version**: Java 21
 
-**Primary Dependencies**: Vert.x 4.5.11 (Web, WebSocket, event bus), Temporal Java SDK, PostgreSQL JDBC driver, Redis client, JUnit 5, Jackson (JSON)
+**Primary Dependencies**: Vert.x 4.5.11 (Web, WebSocket, event bus), Temporal Java SDK 1.37.0, PostgreSQL JDBC driver, JUnit 5, Jackson (JSON). Redis client is present in the build but unused by this feature.
 
-**Storage**: PostgreSQL 16+ (notification metadata, states, delivery records), Redis 7+ (WebSocket connection tracking), Temporal server (durable workflow execution state)
+**Storage**: PostgreSQL 16+ (notification metadata, status, attempts, idempotency key, delivery records); Temporal server (durable workflow execution state).
 
-**Testing**: JUnit 5
+**Testing**: JUnit 5 (unit tests per activity and per workflow branch); manual end-to-end validation via `quickstart.md`.
 
-**Target Platform**: Linux server (Docker Compose local dev; Kubernetes for production)
+**Target Platform**: Linux server (Docker Compose for local dev; Kubernetes for production).
 
-**Project Type**: Web service (backend API + WebSocket server + Temporal Worker) with React/TypeScript frontend
+**Project Type**: Web service — one Vert.x deployable unit hosting the REST API, the WebSocket server, and the Temporal worker, plus a React/TypeScript frontend.
 
-**Performance Goals**: Notifications delivered at scheduled time with minimal latency; p95 delivery latency under 5 seconds from scheduledAt to deliveredAt
+**Performance Goals**: A connected user receives the notification within 5 seconds of `scheduledAt` (SC-001). No throughput target is set for the single-instance MVP.
 
-**Constraints**: No Spring Boot; single Vert.x service hosting REST API, WebSocket server, and Temporal Worker; WebSocket-only channel (no email/SMS/mobile push); no OAuth2 in MVP (userId via header or query param); Temporal server must be operational for durable orchestration — schedule requests fail fast when Temporal is unavailable
+**Constraints**: Single backend instance; WebSocket-only channel (no email/SMS/mobile push); no OAuth2 (userId from header or query param); Temporal must be operational — schedule requests fail fast when it is not; cancellation is honored only until the push write; no Redis cross-instance delivery.
 
-**Scale/Scope**: Single deployable unit; MVP supports scheduled, sending, delivered, failed, cancelled lifecycle with retry up to max_attempts (default 5); durable orchestration via Temporal for zero data loss across restarts
+**Scale/Scope**: Single deployable unit; lifecycle `scheduled → sending → delivered | failed | cancelled`; retry up to `max_attempts` (default 5) with backoff and immediate retry on reconnect; zero data loss for acknowledged schedules.
 
 ## Constitution Check
 
@@ -45,11 +47,12 @@ The constitution at `.specify/memory/constitution.md` is an unratified template 
 ```text
 specs/002-add-temporal-durable-delivery/
 ├── plan.md              # This file (/speckit.plan command output)
-├── research.md          # Phase 0 output (/speckit.plan command)
-├── data-model.md        # Phase 1 output (/speckit.plan command)
-├── quickstart.md        # Phase 1 output (/speckit.plan command)
-├── contracts/           # Phase 1 output (/speckit.plan command)
-└── tasks.md             # Phase 2 output (/speckit.tasks command - NOT created by /speckit.plan)
+├── research.md          # Phase 0 output
+├── data-model.md        # Phase 1 output
+├── quickstart.md        # Phase 1 output
+├── contracts/           # Phase 1 output
+│   └── openapi.yaml
+└── tasks.md             # Phase 2 output (/speckit.tasks — regenerated for the 2026-11-28 clarifications)
 ```
 
 ### Source Code (repository root)
@@ -61,29 +64,30 @@ backend/
 │   │   ├── NotificationVerticle.java        # REST API + WebSocket server
 │   │   └── OpenAPIHandler.java              # OpenAPI 3 schema serving
 │   ├── temporal/
-│   │   ├── NotificationDeliveryWorkflow.java # Temporal workflow interface
-│   │   ├── NotificationDeliveryWorkflowImpl.java # Temporal workflow implementation
-│   │   └── activities/                      # Temporal activities
-│   │       ├── WaitUntilScheduledActivity.java
-│   │       ├── CheckConnectionActivity.java
-│   │       ├── PushWebSocketActivity.java
-│   │       ├── PersistDeliveryActivity.java
-│   │       └── RetryWithBackoffActivity.java
+│   │   ├── NotificationDeliveryWorkflow.java # Workflow interface (run + cancel + reconnect signals)
+│   │   ├── NotificationDeliveryWorkflowImpl.java
+│   │   ├── NotificationDeliveryInput.java   # Deterministic workflow input
+│   │   └── activities/                      # Activity interfaces and implementations
+│   │       ├── CheckConnectionActivityIntf.java
+│   │       ├── PushWebSocketActivityIntf.java
+│   │       ├── PersistDeliveryActivityIntf.java
+│   │       └── RetryWithBackoffActivityIntf.java
+│   ├── concurrency/
+│   │   └── NotificationLockRegistry.java    # Per-notification lock for cancel vs push
 │   ├── persistence/
-│   │   └── NotificationRepository.java      # PostgreSQL access
+│   │   └── NotificationRepository.java      # PostgreSQL access, idempotency lookup
 │   ├── websocket/
-│   │   └── WebSocketSessionManager.java     # userId -> WebSocket session map
+│   │   └── WebSocketSessionManager.java     # userId -> WebSocket session map (single instance)
 │   ├── observability/
-│   │   └── Telemetry.java                   # OpenTelemetry instrumentation
+│   │   └── StructuredLogger.java            # One-line JSON logs
 │   └── MainVerticle.java                    # Vert.x entry point (wires Temporal client + worker)
 ├── src/test/java/com/notifications/
 │   ├── api/
 │   ├── temporal/
 │   ├── persistence/
 │   └── websocket/
-├── pom.xml                         # Maven build file (Java 21, Vert.x 4.5.x, Temporal, PostgreSQL, Redis, OpenTelemetry, Jackson)
+├── pom.xml                         # Maven build (Java 21, Vert.x 4.5.x, Temporal 1.37.0, PostgreSQL, OpenTelemetry, Jackson)
 └── Dockerfile
-```
 
 frontend/
 ├── src/
@@ -91,7 +95,7 @@ frontend/
 ├── vite.config.ts
 └── Dockerfile
 
-docker-compose.yml                           # Local dev stack (adds Temporal server service)
+docker-compose.yml                           # Local dev stack (Temporal via temporalio/auto-setup)
 k8s/
 ├── deployment.yaml
 ├── service.yaml
@@ -100,7 +104,7 @@ k8s/
 └── secret.yaml
 ```
 
-**Structure Decision**: Split backend/frontend under repository root. Backend is a single Vert.x deployable unit (API + WebSocket + Temporal Worker) as specified. Contracts (OpenAPI) live under `specs/002-add-temporal-durable-delivery/contracts/`.
+**Structure Decision**: Split backend/frontend under the repository root. The backend is a single Vert.x deployable unit (API + WebSocket + Temporal worker). The feature contract lives at `specs/002-add-temporal-durable-delivery/contracts/openapi.yaml` and extends the 001 contract.
 
 ## Complexity Tracking
 
@@ -112,162 +116,23 @@ No constitution violations exist (constitution is an unratified template). No co
 
 ## Phase 0: Outline & Research
 
-No NEEDS CLARIFICATION markers remain in the spec (all resolved during `/speckit.specify`). Research tasks:
+All NEEDS CLARIFICATION items are resolved. Decisions and rationale are in [research.md](research.md):
 
-1. **Temporal server image selection**: Confirm which Temporal server image works with PostgreSQL (avoid `temporalio/server:1.23.0` which requires Cassandra). Evaluate `temporalio/server-auto-setup`, `temporalio/server` with docker.yaml, or official Temporal docker-compose. Document decision in `research.md`.
-2. **Temporal Java SDK version**: Select compatible Temporal Java SDK version for Java 21 + Vert.x 4.5.11.
-3. **Temporal client + worker wiring best practices**: Patterns for embedding Temporal client and worker in a Vert.x verticle without blocking the event loop.
-
-**research.md**: Generated below with decisions for each unknown.
-
----
+1. Delivery tolerance: 5 seconds.
+2. Cancel cutoff: per-notification lock, re-read before the push write; `delivered` is final.
+3. Idempotency: optional `Idempotency-Key`, unique partial index on `(user_id, idempotency_key)`.
+4. Reconnect: `reconnect` signal + `Workflow.await(backoff, condition)`.
+5. Connection tracking: in-memory only, single instance.
+6. Temporal image: `temporalio/auto-setup` (schema initialized on startup).
+7. Temporal Java SDK: 1.37.0.
+8. Vert.x wiring: worker on a dedicated thread pool, fail fast when Temporal is down.
 
 ## Phase 1: Design & Contracts
 
-### Data Model
+- [data-model.md](data-model.md) — Notification entity, indexes (including the idempotency unique partial index), state transitions, concurrency rules, validation.
+- [contracts/openapi.yaml](contracts/openapi.yaml) — REST contract with `Idempotency-Key`, `temporalWorkflowId`, cancellation cutoff, and the WebSocket `DeliveryMessage` payload.
+- [quickstart.md](quickstart.md) — seven runnable validation scenarios covering SC-001 through SC-004 and the edge cases.
 
-See `data-model.md` (generated below).
+## Post-Design Constitution Check
 
-### Contracts
-
-See `contracts/` (generated below). The OpenAPI 3 contract already exists at `specs/001-scheduled-notifications/contracts/openapi.yaml` and is extended for Temporal-specific concerns (schedule response includes workflow execution reference).
-
-### Quickstart
-
-See `quickstart.md` (generated below).
-
----
-
-### data-model.md
-
-```markdown
-# Data Model: Durable Delivery via Temporal
-
-## Entity: Notification
-
-| Field | Type | Constraints | Description |
-|---|---|---|---|
-| id | UUID | PK, not null | Unique notification identifier |
-| user_id | VARCHAR(255) | not null, indexed | Recipient user identifier |
-| title | VARCHAR(200) | not null | Notification title |
-| body | TEXT | not null | Notification body content |
-| scheduled_at | TIMESTAMPTZ | not null, indexed | Scheduled delivery time |
-| status | VARCHAR(20) | not null, default 'scheduled' | Lifecycle state: scheduled, sending, delivered, failed, cancelled |
-| channel | VARCHAR(50) | not null, default 'websocket' | Delivery channel |
-| attempts | INT | not null, default 0 | Current delivery attempt count |
-| max_attempts | INT | not null, default 5 | Maximum delivery attempts before failure |
-| created_at | TIMESTAMP | not null, default now() | Record creation timestamp |
-| delivered_at | TIMESTAMP | nullable | Actual delivery timestamp |
-| error_message | TEXT | nullable | Error message on failure |
-| temporal_workflow_id | VARCHAR(255) | nullable | Links to Temporal workflow execution |
-
-## Indexes
-
-- (user_id, status) — supports list-by-user queries with status filter
-- (scheduled_at, status) — supports delivery scheduler queries
-
-## State Transitions
-
-- scheduled → sending (delivery attempt begins)
-- sending → delivered (WebSocket push confirmed)
-- sending → failed (delivery error, retry or exhaustion)
-- sending → cancelled (user cancelled before delivery)
-- failed → sending (retry with backoff, if attempts remain)
-- cancelled → terminal (no further transitions)
-
-## Validation Rules
-
-- scheduled_at must be in the future (rejected if past)
-- title must be 1-200 characters
-- body must not be empty
-- user_id must not be empty
-- channel must be 'websocket' (MVP)
-- max_attempts must be >= 1
-```
-
-### contracts/
-
-OpenAPI 3 contract already exists at `specs/001-scheduled-notifications/contracts/openapi.yaml`. This feature extends it minimally:
-
-- POST `/api/v1/notifications` response now includes `temporal_workflow_id` when durable orchestration is active.
-- DELETE `/api/v1/notifications/{id}` sends a Temporal cancel signal before marking the notification cancelled.
-
-No new endpoints are introduced.
-
-### quickstart.md
-
-```markdown
-# Quickstart: Durable Delivery via Temporal
-
-## Prerequisites
-
-- Docker and Docker Compose
-- Java 21, Maven
-- Backend running on port 8080
-
-## Setup
-
-1. Start the stack:
-   ```
-   docker compose up -d
-   ```
-   This launches PostgreSQL, Redis, Temporal server, and the backend.
-
-2. Verify Temporal server is healthy:
-   ```
-   curl http://localhost:8081/health
-   ```
-
-## Validation Scenarios
-
-### Scenario 1: Schedule → durable workflow → delivery at scheduled time
-
-1. Schedule a notification for a near-future time:
-   ```
-   curl -X POST http://localhost:8080/api/v1/notifications \
-     -H "Content-Type: application/json" \
-     -d '{"userId":"usuario-1","title":"Test","body":"Hola","scheduledAt":"2026-12-01T10:00:00Z","channel":"websocket"}'
-   ```
-   Expect `201` with `temporal_workflow_id` present.
-
-2. Connect a WebSocket client: `/ws/notifications?userId=usuario-1`
-
-3. At `scheduledAt`, verify the notification arrives on the WebSocket.
-
-4. Verify in PostgreSQL: status = `delivered`, `delivered_at` set.
-
-### Scenario 2: Cancel before delivery → never delivered
-
-1. Schedule a notification for a future time.
-2. Connect a WebSocket client for the user.
-3. Cancel before delivery:
-   ```
-   curl -X DELETE http://localhost:8080/api/v1/notifications/{id}
-   ```
-   Expect `204`.
-
-4. Verify the notification is never delivered (status = `cancelled` in PostgreSQL).
-
-### Scenario 3: Offline → retry with backoff → failed after max attempts
-
-1. Schedule a notification while the user is offline.
-2. Verify delivery is retried with backoff up to `max_attempts`.
-3. After exhaustion, verify status = `failed` and no further attempts.
-
-## Run Tests
-
-```
-cd backend && mvn test
-```
-
-## Teardown
-
-```
-docker compose down
-```
-
----
-
-## Re-evaluate Constitution Check post-design
-
-No constitution-defined gates exist (document is an unratified template with placeholders). Gate Status: PASS. No changes needed.
+No constitution-defined gates exist (the document is an unratified template with placeholders). **Gate Status: PASS.** No changes needed.
