@@ -2,10 +2,15 @@
   "version": "1.2.4.dev0",
   "integration_state_schema": 1,
   "installed_integrations": [
-    "omp"
+    "omp",
+    "opencode"
   ],
   "integration_settings": {
     "omp": {
+      "script": "sh",
+      "invoke_separator": "."
+    },
+    "opencode": {
       "script": "sh",
       "invoke_separator": "."
     }
