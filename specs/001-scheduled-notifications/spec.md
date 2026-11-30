@@ -139,19 +139,17 @@ If a user is not connected when a notification's delivery time arrives, the syst
 - `NotificationRepository` (JDBC), `WebSocketSessionManager`, `OpenAPIHandler`
 - Structured JSON logging, Prometheus metrics, OpenTelemetry tracer setup
 - Grafana dashboard, k6 load test
-- `MainVerticle`: Vert.x entry point deploying `NotificationVerticle` + Temporal worker on dedicated task-queue (fail-fast if Temporal unavailable)
-- `NotificationDeliveryWorkflow` interface + `NotificationDeliveryWorkflowImpl` with `@SignalMethod cancel()`
-- Activities: `WaitUntilScheduledActivity`, `CheckConnectionActivity`, `PushWebSocketActivity`, `PersistDeliveryActivity`, `RetryWithBackoffActivity` — each implements an `@ActivityInterface`
-- Unit tests: `NotificationDeliveryWorkflowImplTest`, `WaitUntilScheduledActivityTest`, `CheckConnectionActivityTest`, `PushWebSocketActivityTest`, `PersistDeliveryActivityTest`, `RetryWithBackoffActivityTest`
+- `MainVerticle`: Vert.x entry point deploying `NotificationVerticle`, `OpenAPIHandler` + Temporal worker on dedicated task-queue (fail-fast if Temporal unavailable)
+- `NotificationDeliveryWorkflow` interface + `NotificationDeliveryWorkflowImpl` with `@SignalMethod cancel()` and `@SignalMethod reconnect()`
+- Activities: `CheckConnectionActivity`, `PushWebSocketActivity`, `PersistDeliveryActivity`, `RetryWithBackoffActivity` — each implements an `@ActivityInterface` (`WaitUntilScheduledActivity` was removed; the workflow uses `Workflow.newTimer`)
+- Unit tests: `NotificationDeliveryWorkflowImplTest`, `CheckConnectionActivityTest`, `PushWebSocketActivityTest`, `PersistDeliveryActivityTest`, `RetryWithBackoffActivityTest`
 - Frontend: `package.json` configured (React 19 + JS), but `frontend/src/` is empty — no components yet
 
 ### Pending ⏳
 
 - **Frontend**: `frontend/src/` is empty — no components, no API client, no WebSocket client, no Vitest tests
-- **Temporal server in Docker**: `temporalio/server:latest` requires `config.yaml` mounted with correct `datastores`/`services` structure and `pluginName: postgres12`; the container was not yet brought up healthy. Schema initialization (`schema_version` table) not yet automated.
-- **End-to-end validation**: `docker compose up -d` + `mvn test` not yet verified end-to-end (schedule → Temporal workflow → delivery at scheduledAt → WebSocket push → persist `delivered`)
 - **Redis**: deployed but not yet used by any activity/workflow
-- **Observability**: metrics/logging implemented but not verified end-to-end
+- **Observability**: metrics/logging implemented but metrics not verified end-to-end
 
 ## Agent Skills *(reference for continued work)*
 
@@ -165,7 +163,4 @@ These skills guide fixes to `MainVerticle.java`, `NotificationVerticle.java`, th
 
 ## Needs / Future *(not yet in specs, to be added)*
 
-- **Frontend stack change**: React 19 + JavaScript (no TypeScript) — `frontend/package.json` must be updated from React 18/TS to React 19/JS
-- **Frontend components**: schedule form, notification list, WebSocket client, cancel button — all to be built in React 19 + JS
-- **Temporal schema initialization**: automate `schema_version` table creation in PostgreSQL before Temporal server starts
-- **End-to-end test**: verify full flow schedule → Temporal → delivery → WebSocket → persist
+- **Frontend components**: schedule form, notification list, WebSocket client, cancel button — all to be built in React 19 + JS (`frontend/src/` and `frontend/tests/` are currently empty)

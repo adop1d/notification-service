@@ -153,6 +153,4 @@ These skills guide fixes to `MainVerticle.java`, `NotificationVerticle.java`, th
 
 ## Needs / Future *(not yet in specs, to be added)*
 
-- **Temporal schema initialization**: automate `schema_version` table creation in PostgreSQL before Temporal server starts
-- **End-to-end test**: verify full flow schedule → Temporal → delivery → WebSocket → persist
 - **Redis integration**: connect activities to Redis for connection tracking/pub-sub fallback — out of scope for this feature (single-instance deployment), revisit before horizontal scaling

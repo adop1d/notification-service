@@ -22,7 +22,7 @@ Build a scheduled notifications system that allows users to schedule notificatio
 
 **Target Platform**: Linux server (Kubernetes GKE or Cloud Run)
 
-**Project Type**: Web service (backend API + WebSocket + Temporal Worker) with React/TypeScript frontend
+**Project Type**: Web service (backend API + WebSocket + Temporal Worker) with React 19 + JavaScript frontend (Vite/Vitest)
 
 **Performance Goals**: Notifications delivered at scheduled time with minimal latency; p95 delivery latency under 5 seconds from scheduledAt to deliveredAt
 

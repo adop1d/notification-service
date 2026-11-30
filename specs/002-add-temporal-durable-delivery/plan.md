@@ -24,7 +24,7 @@ Clarified 2026-11-28: delivery counts as on time within 5 seconds of `scheduledA
 
 **Target Platform**: Linux server (Docker Compose for local dev; Kubernetes for production).
 
-**Project Type**: Web service — one Vert.x deployable unit hosting the REST API, the WebSocket server, and the Temporal worker, plus a React/TypeScript frontend.
+**Project Type**: Web service — one Vert.x deployable unit hosting the REST API, the WebSocket server, and the Temporal worker, plus a React 19 + JavaScript frontend (Vite/Vitest).
 
 **Performance Goals**: A connected user receives the notification within 5 seconds of `scheduledAt` (SC-001). No throughput target is set for the single-instance MVP.
 
@@ -79,7 +79,9 @@ backend/
 │   ├── websocket/
 │   │   └── WebSocketSessionManager.java     # userId -> WebSocket session map (single instance)
 │   ├── observability/
-│   │   └── StructuredLogger.java            # One-line JSON logs
+│   │   ├── StructuredLogger.java            # One-line JSON logs
+│   │   ├── MetricsRegistry.java             # Prometheus counters/latency
+│   │   └── Telemetry.java                   # OpenTelemetry instrumentation
 │   └── MainVerticle.java                    # Vert.x entry point (wires Temporal client + worker)
 ├── src/test/java/com/notifications/
 │   ├── api/
