@@ -103,7 +103,7 @@ Results:
 
 | Gate | Command | Result |
 |------|---------|--------|
-| Backend unit/activity tests | `mvn test` | 24 tests, 0 failures, 0 errors, 0 skipped |
+| Backend unit/activity tests | `mvn test` | 21 tests, 0 failures, 0 errors, 0 skipped |
 | Frontend unit/component tests | `npm test` | 5 files, 41 tests passed |
 | End-to-end runner | `node e2e/run.mjs` | `E2E PASS`, runId `1796090197959-0437ce9e` |
 
