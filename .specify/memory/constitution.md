@@ -34,11 +34,13 @@ Backend: Java 21, Maven, Vert.x 4.5.11. Durable orchestration: Temporal Java SDK
 **Rationale**: Pins the concrete stack and the single-instance assumption so the architecture is not silently broadened.
 
 ## Development Workflow & Quality Gates
-Every change MUST go through code review and comply with this constitution. `mvn test` MUST pass; unit tests cover activities and workflow branches. The OpenAPI 3 contract is served at `/api/v1/openapi.yaml` and governs the REST API (`POST/GET/DELETE /api/v1/notifications`, `GET /api/v1/notifications/stats`) and WebSocket (`/ws/notifications?userId=`). Observability: structured JSON logging, Prometheus metrics, OpenTelemetry tracing; Grafana dashboard and k6 load test provided. Workflow versioning: changes to workflow logic require Temporal versioning or draining old executions before deployment.
+Every change MUST go through code review and comply with this constitution. `mvn test` MUST pass; unit tests cover activities and workflow branches. The OpenAPI 3 contract is served at `/api/v1/openapi.yaml` and governs the REST API (`POST/GET/DELETE /api/v1/notifications`, `GET /api/v1/notifications/stats`) and WebSocket (`/ws/notifications?userId=`). Observability: structured JSON logging and Prometheus metrics; Grafana dashboard and k6 load test provided. The OpenTelemetry helper exists but is not initialized in this release, so tracing is not part of the current contract. Workflow versioning: changes to workflow logic require Temporal versioning or draining old executions before deployment.
 
 **Rationale**: Establishes the verification gates and the contract that every PR is measured against.
 
 ## Governance
 This constitution supersedes all other practices in the project. Amendments MUST be documented, approved, and include a migration plan for any affected implementation; the migration plan MUST name the affected files/modules, the steps to migrate, and a rollback path if the amendment changes runtime behavior. All PRs and reviews MUST verify compliance with the Core Principles; complexity MUST be justified. No shims, placeholders, mocks, no-ops, or silent fallbacks are permitted in production code.
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-27 | **Last Amended**: 2026-11-30
+**Version**: 1.0.1 | **Ratified**: 2026-11-27 | **Last Amended**: 2026-11-30
+
+**Amendment 1.0.1 (2026-11-30)**: The observability clause no longer claims active OpenTelemetry tracing. Affected module: `backend/src/main/java/com/notifications/observability/Telemetry.java` (helper remains, never initialized). No runtime behavior changes; rollback is reverting this paragraph, the observability sentence, and the version bump.
