@@ -1,5 +1,6 @@
 package com.notifications.websocket;
 
+import com.notifications.observability.MetricsRegistry;
 import io.vertx.core.Handler;
 import io.vertx.core.http.ServerWebSocket;
 
@@ -18,12 +19,14 @@ public class WebSocketSessionManager {
     /** Register a WebSocket session for a userId. Replaces any prior session. */
     public void register(String userId, ServerWebSocket session) {
         sessions.put(userId, session);
-        session.closeHandler(v -> unregister(userId));
+        session.closeHandler(v -> unregister(userId, session));
+        MetricsRegistry.instance().setActiveWebSocketConnections(sessions.size());
     }
 
-    /** Unregister the session for a userId (called on close). */
-    public void unregister(String userId) {
-        sessions.remove(userId);
+    /** Remove the session only if it is still the registered one (safe on replacement). */
+    private void unregister(String userId, ServerWebSocket session) {
+        sessions.remove(userId, session);
+        MetricsRegistry.instance().setActiveWebSocketConnections(sessions.size());
     }
 
     /** Return the active session for a userId, or null if not connected. */

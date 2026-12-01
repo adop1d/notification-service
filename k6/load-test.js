@@ -1,9 +1,9 @@
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-import { Counter, Trend } from 'k6/metrics';
+import { Counter, Rate, Trend } from 'k6/metrics';
 
 export const requests = new Counter('http_requests');
-export const failures = new Counter('http_requests_failed');
+export const failureRate = new Rate('http_requests_failed');
 export const latency = new Trend('notification_schedule_latency');
 
 export const options = {
@@ -14,7 +14,7 @@ export const options = {
   ],
   thresholds: {
     http_requests_failed: ['rate<0.01'],
-    notification_schedule_latency: ['p95<5000'],
+    notification_schedule_latency: ['p(95)<5000'],
   },
 };
 
@@ -48,7 +48,8 @@ export default function () {
     },
   });
 
-  if (!ok) failures.add(1);
+  if (!ok) failureRate.add(1);
+  else failureRate.add(0);
 
   // List notifications for the user
   const listRes = http.get(`${BASE}/api/v1/notifications?userId=perf-user-${__VU}&status=scheduled`);

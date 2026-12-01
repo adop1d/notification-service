@@ -1,5 +1,6 @@
 package com.notifications.temporal.activities;
 
+import com.notifications.observability.MetricsRegistry;
 import com.notifications.observability.StructuredLogger;
 import com.notifications.persistence.NotificationRepository;
 import java.time.Instant;
@@ -30,6 +31,7 @@ public class PersistDeliveryActivity implements PersistDeliveryActivityIntf {
             .toCompletionStage()
             .toCompletableFuture()
             .join();
+        MetricsRegistry.instance().incrementNotifications("sending");
         log.info("sending", "notificationId", notificationId);
     }
 
@@ -46,6 +48,9 @@ public class PersistDeliveryActivity implements PersistDeliveryActivityIntf {
             .toCompletionStage()
             .toCompletableFuture()
             .join();
+        if ("failed".equals(status) || "cancelled".equals(status)) {
+            MetricsRegistry.instance().incrementNotifications(status);
+        }
         log.info(status, "notificationId", notificationId, "error", errorMessage);
     }
 }

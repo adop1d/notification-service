@@ -1,0 +1,149 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, sans-serif;
+  --border: #d0d7de;
+  --muted: #57606a;
+  --accent: #0969da;
+}
+
+body {
+  margin: 0;
+  background: Canvas;
+  color: CanvasText;
+}
+
+.app {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 24px;
+  display: grid;
+  gap: 20px;
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin: 0 0 8px;
+}
+
+label {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin: 8px 0 4px;
+}
+
+input,
+textarea,
+select,
+button {
+  font: inherit;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: Canvas;
+  color: CanvasText;
+}
+
+textarea {
+  min-height: 64px;
+  resize: vertical;
+}
+
+button {
+  cursor: pointer;
+  background: var(--accent);
+  color: #fff;
+  border-color: transparent;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.user-bar,
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+.user-bar form {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+
+.filters label {
+  margin: 0;
+}
+
+.schedule-form {
+  display: grid;
+  max-width: 420px;
+}
+
+.notification-list {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.notification-list th,
+.notification-list td {
+  text-align: left;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.status,
+.connection-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  background: color-mix(in srgb, var(--border) 40%, transparent);
+}
+
+.connection-connected,
+.status-delivered {
+  background: #1a7f37;
+  color: #fff;
+}
+
+.connection-reconnecting,
+.status-sending,
+.status-scheduled {
+  background: #9a6700;
+  color: #fff;
+}
+
+.status-failed {
+  background: #cf222e;
+  color: #fff;
+}
+
+.status-cancelled {
+  background: var(--muted);
+  color: #fff;
+}
+
+.error {
+  color: #cf222e;
+}
+
+.notice {
+  color: #1a7f37;
+}
+
+.row-error,
+.row-notice {
+  display: block;
+  font-size: 0.8rem;
+}
+
+.state {
+  color: var(--muted);
+}

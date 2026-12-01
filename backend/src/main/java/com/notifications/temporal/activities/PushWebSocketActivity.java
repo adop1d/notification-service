@@ -3,11 +3,13 @@ package com.notifications.temporal.activities;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.notifications.concurrency.NotificationLockRegistry;
+import com.notifications.observability.MetricsRegistry;
 import com.notifications.observability.StructuredLogger;
 import com.notifications.persistence.NotificationRepository;
 
 import io.vertx.core.Future;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -70,6 +72,8 @@ public class PushWebSocketActivity implements PushWebSocketActivityIntf {
             if (repository != null) {
                 repository.persistDelivery(id, "delivered", Instant.now(), null)
                     .toCompletionStage().toCompletableFuture().join();
+                MetricsRegistry.instance().incrementNotifications("delivered");
+                recordDeliveryLatency(scheduledAt, deliveredAt);
             }
             log.info("delivered", "notificationId", notificationId, "userId", userId);
             return true;
@@ -80,6 +84,16 @@ public class PushWebSocketActivity implements PushWebSocketActivityIntf {
             if (lock != null) {
                 locks.unlock(id);
             }
+        }
+    }
+
+    private void recordDeliveryLatency(String scheduledAt, String deliveredAt) {
+        try {
+            long millis = Duration.between(
+                Instant.parse(scheduledAt), Instant.parse(deliveredAt)).toMillis();
+            MetricsRegistry.instance().recordDeliveryLatencyMillis(millis);
+        } catch (RuntimeException ignored) {
+            // Missing or malformed timestamps must never fail a successful delivery.
         }
     }
 

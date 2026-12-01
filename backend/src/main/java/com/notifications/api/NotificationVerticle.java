@@ -1,6 +1,7 @@
 package com.notifications.api;
 
 import com.notifications.concurrency.NotificationLockRegistry;
+import com.notifications.observability.MetricsRegistry;
 import com.notifications.observability.StructuredLogger;
 import com.notifications.persistence.NotificationRepository;
 import com.notifications.websocket.WebSocketSessionManager;
@@ -83,6 +84,7 @@ public class NotificationVerticle extends AbstractVerticle {
 
         router.get("/health").handler(this::health);
         router.get("/api/v1/health").handler(this::health);
+        router.get("/metrics").handler(this::metrics);
 
         // REST routes
         router.post("/api/v1/notifications").handler(this::scheduleNotification);
@@ -227,6 +229,7 @@ public class NotificationVerticle extends AbstractVerticle {
                         Instant.now(), null, null, temporalWorkflowId);
                 log.info("scheduled", "notificationId", id, "userId", req.userId(),
                     "scheduledAt", scheduledAt);
+                MetricsRegistry.instance().incrementNotifications("scheduled");
                 sendJson(rc, 201, toResponse(row));
             } else {
                 log.error("schedule_failed", ar.cause(), "notificationId", id,
@@ -333,16 +336,13 @@ public class NotificationVerticle extends AbstractVerticle {
                         String workflowId = row.temporalWorkflowId() != null
                             ? row.temporalWorkflowId() : "notification-" + id;
                         try {
-                            NotificationDeliveryWorkflow workflow =
-                                workflowClient.newWorkflowStub(
-                                    NotificationDeliveryWorkflow.class,
-                                    WorkflowOptions.newBuilder()
-                                        .setWorkflowId(workflowId)
-                                        .setTaskQueue("notification-delivery-task-queue")
-                                        .build());
-                            workflow.cancel();
-                        } catch (Exception ignored) {
+                            WorkflowStub stub =
+                                workflowClient.newUntypedWorkflowStub(workflowId);
+                            stub.signal("cancel");
+                        } catch (Exception e) {
                             // Workflow may already be complete; DB status is the source of truth.
+                            log.warn("cancel_signal_failed", "notificationId", id,
+                                "error", e.getMessage());
                         }
                     }
                     return cancelled;
@@ -403,7 +403,6 @@ public class NotificationVerticle extends AbstractVerticle {
                 ws.handler(buffer -> {
                     // Client messages are ignored; the server only pushes.
                 });
-                ws.closeHandler(v -> sessionManager.unregister(userId));
                 signalReconnect(userId);
             } else {
                 rc.response().setStatusCode(400).end();
@@ -445,6 +444,12 @@ public class NotificationVerticle extends AbstractVerticle {
         ObjectNode resp = mapper.createObjectNode();
         resp.put("status", "UP");
         sendJson(rc, 200, resp);
+    }
+
+    private void metrics(RoutingContext rc) {
+        rc.response()
+            .putHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+            .end(MetricsRegistry.instance().render());
     }
 
     private UUID parseId(RoutingContext rc) {

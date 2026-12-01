@@ -46,10 +46,11 @@ Run from the repository root. The reference stack must already be up (`docker co
 
 ```bash
 docker compose exec -T temporal \
-  temporal workflow describe --workflow-id "notification-<id>" --namespace default
+  temporal workflow describe --workflow-id "notification-<id>" --namespace default \
+  --address temporal:7233
 ```
 
-Exit code `0` means the durable workflow exists. The command runs inside the auto-setup container, where the CLI and the default `localhost:7233` address are available.
+Exit code `0` means the durable workflow exists. The command runs inside the auto-setup container, where the CLI is available. `--address temporal:7233` is required because `localhost` resolves to `::1` inside that container and the Temporal frontend does not listen there.
 
 ## Cleanup
 
