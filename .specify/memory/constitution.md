@@ -39,6 +39,6 @@ Every change MUST go through code review and comply with this constitution. `mvn
 **Rationale**: Establishes the verification gates and the contract that every PR is measured against.
 
 ## Governance
-This constitution supersedes all other practices in the project. Amendments MUST be documented, approved, and include a migration plan for any affected implementation. All PRs and reviews MUST verify compliance with the Core Principles; complexity MUST be justified. No shims, placeholders, mocks, no-ops, or silent fallbacks are permitted in production code.
+This constitution supersedes all other practices in the project. Amendments MUST be documented, approved, and include a migration plan for any affected implementation; the migration plan MUST name the affected files/modules, the steps to migrate, and a rollback path if the amendment changes runtime behavior. All PRs and reviews MUST verify compliance with the Core Principles; complexity MUST be justified. No shims, placeholders, mocks, no-ops, or silent fallbacks are permitted in production code.
 
 **Version**: 1.0.0 | **Ratified**: 2026-11-27 | **Last Amended**: 2026-11-30

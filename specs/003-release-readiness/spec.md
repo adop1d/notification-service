@@ -12,13 +12,12 @@
 
 These facts bound the feature. They are observations, not implementation tasks.
 
-- **The browser UI does not exist.** `frontend/` contains only `package.json`, its lockfile, and installed dependencies. There is no `frontend/src`, no `frontend/tests`, and no frontend service in `docker-compose.yml` or `k8s/`.
+- **The browser UI scaffold exists.** `frontend/` contains `package.json`, its lockfile, installed dependencies, and empty `src/` and `tests/` directories; there is no UI code, no frontend service in `docker-compose.yml`, and no frontend workload in `k8s/`.
 - **End-to-end proof is manual.** `specs/002-add-temporal-durable-delivery/quickstart.md` documents seven curl/WebSocket scenarios and records observed results, but no automated test performs schedule → orchestration → WebSocket → delivered.
-- **Observability exists in code but is not wired.** `MetricsRegistry` can render Prometheus-style text, but no HTTP route exposes it and no schedule, delivery, or WebSocket path increments it. `Telemetry` is never initialized. The Grafana dashboard queries `notification_delivery_latency_seconds_bucket`, while the registry currently renders a summary (`_count`/`_sum`), so the p95 panel cannot render as written.
+- **Observability exists in code but is not wired.** `MetricsRegistry` can render Prometheus-style text, but no HTTP route exposes it and no schedule, delivery, or WebSocket path increments it. `Telemetry` exists but is never initialized. The Grafana dashboard queries `notification_delivery_latency_seconds_bucket`, while the registry currently renders a summary (`_count`/`_sum`), so the p95 panel cannot render as written.
 - **The load test is unvalidated.** `k6/load-test.js` declares thresholds but has no recorded run against the stack.
-- **The constitution is not ratified in version control.** The populated v1.0.0 file exists in the working tree, but `HEAD` still contains the template. The working-tree file also retains a temporary sync-impact scratch comment.
+- **The constitution is ratified and committed.** `HEAD` (c821b03, v1.0.0, ratified 2026-11-27, amended 2026-11-30) matches the working tree; no placeholders or scratch notes remain. US4 reduces to independent verification and evidence recording, not a rewrite.
 - **Kubernetes manifests are placeholders.** `k8s/` contains a backend Deployment/Service/Ingress, a ConfigMap, a Secret, and the Grafana dashboard JSON. There is no Postgres, Temporal, Temporal UI, or frontend workload, no readiness/liveness probes, and the Deployment does not consume the ConfigMap or Secret.
-
 **Honest scope statement**: US1 is the release-critical user-facing slice. US2–US3 are the next priorities and are expected for release readiness; any item that cannot be honestly completed must be reported as not delivered rather than marked done. US3 requires minimal observability wiring — exposing the existing registry, recording events at schedule/delivery/connection boundaries, and reconciling the dashboard query with the emitted metric type. That is a delivery gap, not a backend redesign. If the backend is treated as strictly frozen, US3 cannot be completed. US4 is a documentation and governance task. US5 is secondary and must not block P1/P2.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -160,8 +159,8 @@ An operator can apply a complete local Kubernetes stack that runs Postgres, Temp
 - **FR-006**: An automated E2E test MUST verify schedule → durable orchestration → WebSocket → delivered end to end.
 - **FR-007**: The E2E test MUST cover duplicate idempotency, cancel-before-delivery, cancel-after-delivery, offline-reconnect, and Temporal-unavailable behavior.
 - **FR-008**: Metrics, the dashboard, and the load test MUST be validated against a real running stack, and the results MUST be recorded.
-- **FR-009**: The constitution MUST contain no placeholders or temporary scratch notes and MUST be committed as the ratified version.
-- **FR-010**: Kubernetes manifests MUST be internally consistent and deployable or server-side dry-run valid; this requirement is secondary.
+- **FR-009**: [RETIRED — merged into FR-019] The constitution MUST contain no placeholders or temporary scratch notes and MUST be committed as the ratified version.
+- **FR-010**: [RETIRED — merged into FR-020] Kubernetes manifests MUST be internally consistent and deployable or server-side dry-run valid; this requirement is secondary.
 - **FR-011**: The UI MUST convert a locally entered scheduled time to ISO-8601 UTC before submission and MUST reject a time that is not in the future before sending the request.
 - **FR-012**: The UI MUST generate an Idempotency-Key for a schedule attempt and reuse it when the same attempt is retried; it MUST NOT truncate a key longer than 255 characters and MUST surface the resulting validation error.
 - **FR-013**: The UI MUST show a connection state and, after reconnecting, refresh the notification list so deliveries completed while disconnected remain visible.
