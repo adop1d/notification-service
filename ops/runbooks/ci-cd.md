@@ -16,6 +16,25 @@
 5. `scheduled-security.yml` scans daily and opens one dated issue for findings
    and Terraform drift.
 
+## Public repository and credentials
+
+The repository is public. It must never contain Terraform state, `*.tfvars`,
+service-account keys, certificates or `.env` files; `.gitignore` excludes them
+and gitleaks runs on every pull request.
+
+CI is credential-free: `ci.yml` only runs tests, scans, Terraform format/init
+with `-backend=false` and `validate`, kubeconform, conftest, kustomize builds and
+actionlint. It needs no GCP variables or secrets.
+
+Cloud plan/apply is deliberately deferred. Until the end, run it from **GCP
+Cloud Shell** with the project owner's Google account, not from GitHub. No Workload
+Identity Federation binding, static key or deployer secret is required in
+GitHub for that path.
+
+Deploy workflows use Workload Identity only if they are enabled later; they run
+from `main` after a successful build, never on fork pull requests. Third-party
+Actions are pinned by commit SHA with the human-readable tag in a comment.
+
 ## Required GitHub configuration
 
 Variables:
