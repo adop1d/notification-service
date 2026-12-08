@@ -1,0 +1,11 @@
+{
+  "uid": "security-cost",
+  "title": "Notifications — Security and cost",
+  "schemaVersion": 39,
+  "refresh": "1m",
+  "panels": [
+    {"type": "text", "title": "Auth and rate-limit signals", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}, "options": {"content": "401/403/429 responses are JSON-logged with method/route/status and no user data. Query Cloud Logging `jsonPayload.http.status_code=429` for rate-limit pressure; never log Authorization, Cookie, Idempotency-Key, title or body."}},
+    {"type": "text", "title": "Budget and certificates", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}, "options": {"content": "Budget alerts (80% actual, 120% forecast) and managed-certificate expiry alerts are configured in infra/modules/budget and infra/modules/observability. See ops/runbooks/alerting.md."}},
+    {"type": "text", "title": "Retention", "gridPos": {"h": 6, "w": 24, "x": 0, "y": 8}, "options": {"content": "Logs 30 days, traces 30 days, Cloud Monitoring metrics 24 months. Do not add user identifiers or notification content to any signal."}}
+  ]
+}

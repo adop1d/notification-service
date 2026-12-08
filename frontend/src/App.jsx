@@ -1,16 +1,21 @@
-import { useRef, useState } from 'react';
-import { listNotifications, getNotification, cancelNotification } from './api.js';
+import { useEffect, useRef, useState } from 'react';
+import { configureApi, listNotifications, getNotification, cancelNotification } from './api.js';
 import { applyFilters, rangeError, isFiltering, upsertById } from './filters.js';
-import { useNotificationSocket } from './useNotificationSocket.js';
+import { configureSocket, useNotificationSocket } from './useNotificationSocket.js';
+import { useAuth } from './auth/AuthProvider.jsx';
 import ScheduleForm from './components/ScheduleForm.jsx';
 import NotificationList from './components/NotificationList.jsx';
 import ConnectionBadge from './components/ConnectionBadge.jsx';
 
 const EMPTY_FILTERS = { status: 'all', from: '', to: '' };
 
-export default function App() {
-  const [userIdInput, setUserIdInput] = useState('');
-  const [userId, setUserId] = useState('');
+export default function App({ config }) {
+  const runtime = config || {
+    apiBaseUrl: 'http://localhost:8080',
+    wsBaseUrl: 'ws://localhost:8080',
+  };
+  const { enabled, sub, user, getToken, signOut } = useAuth();
+  const userId = sub || 'local-user';
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(false);
   const [listError, setListError] = useState(null);
@@ -18,6 +23,15 @@ export default function App() {
   const [rowStates, setRowStates] = useState({});
   const [notice, setNotice] = useState(null);
   const currentUser = useRef('');
+
+  configureApi({
+    baseUrl: runtime.apiBaseUrl,
+    getToken: enabled ? getToken : null,
+  });
+  configureSocket({
+    wsBaseUrl: runtime.wsBaseUrl,
+    getToken: enabled ? getToken : null,
+  });
 
   const load = async (uid) => {
     if (!uid) return;
@@ -34,6 +48,14 @@ export default function App() {
     setLoading(false);
   };
 
+  useEffect(() => {
+    currentUser.current = userId;
+    setNotifications([]);
+    setRowStates({});
+    setNotice(null);
+    load(userId);
+  }, [userId]);
+
   const connectionState = useNotificationSocket(
     userId,
     (message) => {
@@ -43,18 +65,6 @@ export default function App() {
     },
     () => load(currentUser.current),
   );
-
-  const applyUser = (event) => {
-    event.preventDefault();
-    const trimmed = userIdInput.trim();
-    if (!trimmed) return;
-    currentUser.current = trimmed;
-    setUserId(trimmed);
-    setNotifications([]);
-    setRowStates({});
-    setNotice(null);
-    load(trimmed);
-  };
 
   const setRowState = (id, state) => {
     setRowStates((previous) => ({ ...previous, [id]: state }));
@@ -95,23 +105,21 @@ export default function App() {
   return (
     <main className="app">
       <header className="user-bar">
-        <form onSubmit={applyUser}>
-          <label htmlFor="user-id">User ID</label>
-          <input
-            id="user-id"
-            value={userIdInput}
-            onChange={(event) => setUserIdInput(event.target.value)}
-          />
-          <button type="submit">Apply</button>
-        </form>
+        <div className="signed-in">
+          <span>{user?.email || userId}</span>
+          {enabled && (
+            <button type="button" onClick={signOut}>
+              Sign out
+            </button>
+          )}
+        </div>
         <ConnectionBadge state={connectionState} />
       </header>
 
       {notice && <p className="notice">{notice}</p>}
 
       <ScheduleForm
-        userId={userId}
-        onScheduled={(notification) => {
+        userId={userId}        onScheduled={(notification) => {
           setNotifications((previous) => upsertById(previous, notification));
         }}
       />

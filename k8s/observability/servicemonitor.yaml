@@ -1,0 +1,19 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: notification-backend
+  namespace: notifications
+  labels:
+    release: prometheus
+spec:
+  namespaceSelector:
+    matchNames: [notifications]
+  selector:
+    matchLabels:
+      app: backend
+  endpoints:
+    # Scraped inside the cluster; /metrics is never exposed through Ingress.
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s

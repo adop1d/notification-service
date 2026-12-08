@@ -9,6 +9,7 @@ import {
 } from '../src/api.js';
 
 vi.mock('../src/api.js', () => ({
+  configureApi: vi.fn(),
   scheduleNotification: vi.fn(),
   listNotifications: vi.fn(),
   getNotification: vi.fn(),
@@ -16,7 +17,18 @@ vi.mock('../src/api.js', () => ({
 }));
 
 vi.mock('../src/useNotificationSocket.js', () => ({
+  configureSocket: vi.fn(),
   useNotificationSocket: vi.fn(() => 'connected'),
+}));
+
+vi.mock('../src/auth/AuthProvider.jsx', () => ({
+  useAuth: () => ({
+    enabled: false,
+    sub: 'alice',
+    user: null,
+    getToken: null,
+    signOut: vi.fn(),
+  }),
 }));
 
 const baseRow = {
@@ -125,8 +137,6 @@ describe('App cancel flow', () => {
 
   async function openApp() {
     render(<App />);
-    fireEvent.change(screen.getByLabelText(/user id/i), { target: { value: 'alice' } });
-    fireEvent.click(screen.getByRole('button', { name: /apply/i }));
     await screen.findByText('Standup');
   }
 

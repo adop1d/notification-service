@@ -1,0 +1,10 @@
+project_id                = "notifications-staging"
+region                    = "us-east1"
+base_domain               = "example.com"
+dns_zone_name             = "example-com"
+billing_account           = "000000-000000-000000"
+deployer_service_account  = "github-deployer@notifications-staging.iam.gserviceaccount.com"
+frontend_image            = "gcr.io/cloudrun/hello"
+master_authorized_cidrs   = { operator = "203.0.113.10/32" }
+notification_channels     = []
+monthly_budget_usd        = 150

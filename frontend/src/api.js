@@ -1,9 +1,23 @@
 const NETWORK_ERROR = 'Network error: unable to reach the server';
 
-async function request(path, options) {
+let baseUrl = '';
+let getToken = null;
+
+export function configureApi({ baseUrl: nextBaseUrl = '', getToken: nextGetToken = null }) {
+  baseUrl = nextBaseUrl.replace(/\/$/, '');
+  getToken = nextGetToken;
+}
+
+async function request(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  const token = getToken ? await getToken() : null;
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   let response;
   try {
-    response = await fetch(path, options);
+    response = await fetch(`${baseUrl}${path}`, { ...options, headers });
   } catch {
     return { ok: false, status: 0, error: NETWORK_ERROR };
   }
@@ -30,12 +44,13 @@ async function request(path, options) {
 }
 
 export function scheduleNotification(payload, idempotencyKey) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = idempotencyKey;
+  }
   return request('/api/v1/notifications', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Idempotency-Key': idempotencyKey,
-    },
+    headers,
     body: JSON.stringify(payload),
   });
 }

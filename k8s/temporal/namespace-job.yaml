@@ -1,0 +1,74 @@
+# Applied by CD after the Temporal frontend is healthy. The describe-or-create
+# form makes reruns idempotent. The internode certificate is also a client
+# certificate from the same CA, so the CLI can present it to the frontend.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: temporal-namespace
+  namespace: temporal
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  parallelism: 1
+  completions: 1
+  template:
+    metadata:
+      labels:
+        app: temporal-namespace
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: temporal
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: namespace
+          image: temporalio/admin-tools:1.32.2
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              temporal operator namespace describe -n notifications >/dev/null 2>&1 \
+                || temporal operator namespace create -n notifications --retention 168h
+          env:
+            - name: TEMPORAL_ADDRESS
+              value: "temporal-frontend.temporal.svc.cluster.local:7233"
+            - name: TEMPORAL_TLS
+              value: "true"
+            - name: TEMPORAL_TLS_SERVER_CA_CERT_PATH
+              value: /etc/temporal/tls/client/ca.crt
+            - name: TEMPORAL_TLS_SERVER_NAME
+              value: "temporal-frontend"
+            - name: TEMPORAL_TLS_CLIENT_CERT_PATH
+              value: /etc/temporal/tls/client/tls.crt
+            - name: TEMPORAL_TLS_CLIENT_KEY_PATH
+              value: /etc/temporal/tls/client/tls.key
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: client-tls
+              mountPath: /etc/temporal/tls/client
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+      volumes:
+        - name: client-tls
+          secret:
+            secretName: temporal-internode-tls
+        - name: tmp
+          emptyDir: {}

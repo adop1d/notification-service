@@ -6,32 +6,50 @@ Servicio de notificaciones programadas con entrega duradera: API REST para progr
 
 | Layer | Technology | Role |
 |-------|------------|------|
-| API | Java 21 + Vert.x 4.5.11 | REST API (`POST/GET/DELETE /api/v1/notifications`, `GET /api/v1/notifications/stats`) y OpenAPI en el puerto 8081 |
+| API | Java 21 + Vert.x 4.5.11 | REST API (`POST/GET/DELETE /api/v1/notifications`, `GET /api/v1/notifications/stats`) y OpenAPI en el mismo puerto HTTP |
 | Durable orchestration | Temporal Server + Temporal UI | Workflows durables que sobreviven reinicios, retries y cancelación |
-| Real-time delivery | WebSocket (`/ws/notifications?userId=`) | Push al navegador cuando el usuario está conectado |
-| Persistence | PostgreSQL 16 | Notificaciones, estados, índices de idempotencia y schema de Temporal |
-| Cache / pub-sub | Redis 7 | Métricas y seguimiento de conexión (single-instance; sin fallback cross-instance) |
-| Frontend | Vite + vanilla JS + nginx | UI para programar, listar y cancelar notificaciones |
-| Observability | Prometheus + Grafana | Métricas del backend en `/metrics` y dashboard **Scheduled Notifications** |
+| Real-time delivery | WebSocket + Pub/Sub | Push al navegador con autenticación `bearer`; cada réplica consume su suscripción |
+| Persistence | Cloud SQL PostgreSQL 16 | Notificaciones, presencia, estados e historial de Temporal |
+| Auth | Identity Platform (OIDC) | Bearer en REST y en el handshake WebSocket; ownership por `sub` |
+| Frontend | Vite + vanilla JS + nginx | UI en Cloud Run con configuración runtime (`/config.js`) |
+| Observability | OpenTelemetry + Cloud Trace/Monitoring + Prometheus/Grafana | Spans, logs redactados, métricas y dashboards |
 | Tests | JUnit / Vitest / Playwright | Unit, frontend y e2e (`node e2e/run.mjs`) |
-| Deploy | Docker Compose · Kubernetes | `docker compose up` local; manifiestos en `k8s/` |
+| Deploy | Docker Compose · GKE + Cloud Run | Compose local; CI/CD con digests y aprobación de producción |
 
 ## Run it
 
 Desde la raíz del repositorio:
 
 ```sh
-docker compose up -d --build
+docker compose up --build
 ```
+
+Un solo comando levanta PostgreSQL, ejecuta Flyway en el servicio one-shot
+`migrate`, arranca Temporal, el backend y la UI. El backend espera a que la
+migración termine antes de abrir el puerto HTTP.
 
 Servicios disponibles:
 
 - UI: <http://localhost:3000>
 - API / health: <http://localhost:8080/health>
-- OpenAPI contract: <http://localhost:8081/openapi.json>
+- OpenAPI contract: <http://localhost:8080/api/v1/openapi.yaml>
 - Temporal UI: <http://localhost:8082>
 
-Flujo rápido: abre la UI, escribe un `userId`, haz clic en **Apply**, luego programa una notificación unos segundos adelante. La fila pasa de `scheduled` a `delivered` cuando el mensaje WebSocket llega.
+Flujo rápido: abre la UI, escribe un `userId`, haz clic en **Apply**, luego programa una notificación unos segundos adelante. La fila pasa de `scheduled` a `delivered` cuando el mensaje WebSocket llega. En local `AUTH_MODE=disabled`; staging y producción usan Identity Platform.
+
+### Configuración y fail-fast
+
+El backend lee el entorno una sola vez y valida todo antes de abrir un
+listener o conectar con Temporal. Si falta o es inválido un valor de
+producción, el proceso falla con un único mensaje que nombra todas las
+variables afectadas, sin imprimir secretos. El contrato completo está en
+[configuration.md](specs/004-gcp-production-deployment/contracts/configuration.md).
+
+Para comprobar el fallo antes de tráfico:
+
+```sh
+docker run --rm -e APP_ENV=production -e SERVICE_ROLE=api notification-backend:local
+```
 
 ### Observabilidad (Prometheus + Grafana)
 
@@ -53,9 +71,14 @@ Métricas: `notifications_total{status}`, `notification_delivery_latency_seconds
 | `GET` | `/api/v1/notifications/:id` | Detalle de una notificación |
 | `DELETE` | `/api/v1/notifications/:id` | Cancela una notificación programada |
 | `GET` | `/api/v1/notifications/stats` | Estadísticas agregadas por estado |
-| `GET` | `/ws/notifications?userId=` | WebSocket de entrega en tiempo real |
+| `GET` | `/ws/notifications?userId=` | WebSocket de entrega; requiere subprotocolo `bearer,<token>` y `userId` igual al `sub` |
 
-Contrato OpenAPI 3: `specs/001-scheduled-notifications/contracts/openapi.yaml` (y `specs/002-add-temporal-durable-delivery/contracts/openapi.yaml` para la entrega duradera).
+Con autenticación activa, REST exige `Authorization: Bearer <token>` y el WebSocket
+el subprotocolo `bearer`. Un `userId` ajeno responde `403`; un recurso de otro
+usuario responde `404`; los límites responden `429` con `Retry-After`.
+
+Contrato OpenAPI 3: `specs/004-gcp-production-deployment/contracts/openapi.yaml`
+(copia servida en `/api/v1/openapi.yaml`).
 
 ## Tests
 
@@ -77,18 +100,34 @@ node e2e/run.mjs
 
 El runner cubre: happy path, duplicados idempotentes, cancel antes y después de la entrega, offline-then-reconnect y comportamiento con Temporal no disponible. Imprime `E2E PASS` o `E2E FAIL: <reason>` y sale con código no-cero en fallo. `--break-delivery` programa una notificación, detiene el backend y espera que la entrega falle (exit 1).
 
-## Kubernetes
+## Kubernetes y producción
+
+El despliegue de producción usa GKE para API, worker, Temporal y el collector,
+Cloud Run para el frontend, Cloud SQL privado, Pub/Sub, Identity Platform,
+cert-manager y External Secrets. Los manifiestos base están en `k8s/base/` y
+los overlays en `k8s/overlays/{staging,production}`:
 
 ```sh
-kubectl apply --dry-run=server -f k8s/
+kubectl kustomize k8s/overlays/staging
+kubectl kustomize k8s/overlays/production
 ```
 
-Los manifiestos cubren PostgreSQL, Temporal, Temporal UI, backend, frontend e Ingress. Requieren las imágenes `notifications/backend:1.0.0` y `notifications/frontend:1.0.0`. Un cluster local no está incluido; consulta
-[specs/003-release-readiness/evidence/kubernetes.md](specs/003-release-readiness/evidence/kubernetes.md) para el estado de validación.
+El workflow `.github/workflows/cd-staging.yml` aplica Terraform, espera
+secretos/certificados, ejecuta la migración, aplica el schema de Temporal,
+instala el chart `1.8.0` y despliega. `cd-production.yml` promueve los mismos
+digests con aprobación manual. No se aplica `kubectl apply -f k8s/` directo.
+
+Runbooks: [alerting](ops/runbooks/alerting.md), [Temporal](ops/runbooks/temporal-failure.md),
+[base de datos](ops/runbooks/database-failover.md), [rollback](ops/runbooks/release-rollback.md),
+[cutover](ops/runbooks/cutover.md). La arquitectura y promoción están en
+[infra/README.md](infra/README.md) y [quickstart](specs/004-gcp-production-deployment/quickstart.md).
 
 ## Documentación
 
-- [Quickstart](specs/003-release-readiness/quickstart.md) — flujos detallados y salida esperada
+- [Quickstart](specs/004-gcp-production-deployment/quickstart.md) — despliegue GCP, configuración y validación
+- [Configuration contract](specs/004-gcp-production-deployment/contracts/configuration.md) — variables backend/frontend y reglas de validación
+- [Spec 004](specs/004-gcp-production-deployment/spec.md) · [Plan](specs/004-gcp-production-deployment/plan.md) · [Tasks](specs/004-gcp-production-deployment/tasks.md)
+- [Quickstart legacy](specs/003-release-readiness/quickstart.md) — flujos detallados y salida esperada
 - [Spec scheduled notifications](specs/001-scheduled-notifications/spec.md) · [Plan](specs/001-scheduled-notifications/plan.md) · [Tasks](specs/001-scheduled-notifications/tasks.md)
 - [Spec durable delivery (Temporal)](specs/002-add-temporal-durable-delivery/spec.md) · [Plan](specs/002-add-temporal-durable-delivery/plan.md) · [Tasks](specs/002-add-temporal-durable-delivery/tasks.md)
 - [Spec release readiness](specs/003-release-readiness/spec.md) · [Plan](specs/003-release-readiness/plan.md) · [Tasks](specs/003-release-readiness/tasks.md)

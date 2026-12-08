@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Schema and namespace Jobs are applied by CD in rollout order; they are not
+# part of this bundle.
+resources:
+  - mtls.yaml
+  - external-secrets.yaml
+  - temporal-ui.yaml

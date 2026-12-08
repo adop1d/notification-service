@@ -2,6 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 
 const RETRY_MS = 2000;
 
+let socketBaseUrl = '';
+let tokenProvider = null;
+
+export function configureSocket({ wsBaseUrl = '', getToken = null }) {
+  const url = new URL(wsBaseUrl);
+  if (url.protocol === 'https:') url.protocol = 'wss:';
+  if (url.protocol === 'http:') url.protocol = 'ws:';
+  socketBaseUrl = url.toString().replace(/\/$/, '');
+  tokenProvider = getToken;
+}
+
 /**
  * Opens the notification WebSocket for a userId, retries every 2 seconds after
  * a close, and reloads the list (onOpen) on every successful open so deliveries
@@ -25,12 +36,22 @@ export function useNotificationSocket(userId, onMessage, onOpen) {
     let stopped = false;
     let hasConnected = false;
 
-    const connect = () => {
+    const connect = async () => {
       if (stopped) return;
       setState(hasConnected ? 'reconnecting' : 'connecting');
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${protocol}//${window.location.host}/ws/notifications?userId=${encodeURIComponent(userId)}`;
-      socket = new WebSocket(url);
+
+      let token = null;
+      try {
+        token = tokenProvider ? await tokenProvider() : null;
+      } catch {
+        if (stopped) return;
+        retryTimer = setTimeout(connect, RETRY_MS);
+        return;
+      }
+      if (stopped) return;
+
+      const url = `${socketBaseUrl}/ws/notifications?userId=${encodeURIComponent(userId)}`;
+      socket = token ? new WebSocket(url, ['bearer', token]) : new WebSocket(url);
 
       socket.onopen = () => {
         if (stopped) return;
@@ -39,6 +60,7 @@ export function useNotificationSocket(userId, onMessage, onOpen) {
         onOpenRef.current?.();
       };
       socket.onmessage = (event) => {
+        if (stopped) return;
         try {
           onMessageRef.current?.(JSON.parse(event.data));
         } catch {

@@ -9,19 +9,8 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./backend/src/main/resources/db/migration/DatabaseMigration.sql:/docker-entrypoint-initdb.d/01-init.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U notifications -d notifications"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -58,30 +47,50 @@ services:
       dockerfile: Dockerfile
     ports:
       - "8080:8080"
-      - "8081:8081"
     environment:
+      APP_ENV: local
+      SERVICE_ROLE: all
+      DELIVERY_TRANSPORT: inmemory
+      AUTH_MODE: disabled
       TEMPORAL_ADDRESS: temporal:7233
-      POSTGRES_URL: jdbc:postgresql://postgres:5432/notifications
+      POSTGRES_URL: jdbc:postgresql://postgres:5432/notifications?sslmode=disable
       POSTGRES_USER: notifications
       POSTGRES_PASSWORD: notifications
-      REDIS_URL: redis://redis:6379
       HTTP_PORT: 8080
-      OPENAPI_PORT: 8081
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       temporal:
         condition: service_started
     restart: unless-stopped
+
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    entrypoint: ["java", "-cp", "/app/app.jar", "com.notifications.persistence.DatabaseMigrator"]
+    environment:
+      MIGRATION_POSTGRES_URL: jdbc:postgresql://postgres:5432/notifications?sslmode=disable
+      MIGRATION_POSTGRES_USER: notifications
+      MIGRATION_POSTGRES_PASSWORD: notifications
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
     ports:
-      - "3000:80"
+      - "3000:8080"
+    environment:
+      PORT: 8080
+      API_BASE_URL: http://localhost:8080
+      WS_BASE_URL: ws://localhost:8080
+      AUTH_MODE: disabled
     depends_on:
       - backend
     restart: unless-stopped

@@ -1,0 +1,11 @@
+{
+  "uid": "delivery",
+  "title": "Notifications — Delivery",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "panels": [
+    {"type": "stat", "title": "Delivery success (5m)", "gridPos": {"h": 6, "w": 8, "x": 0, "y": 0}, "targets": [{"expr": "sum(rate(notifications_total{status=\"delivered\"}[5m])) / clamp_min(sum(rate(notifications_total[5m])), 0.001)", "refId": "A"}]},
+    {"type": "timeseries", "title": "Delivery latency buckets", "gridPos": {"h": 6, "w": 16, "x": 8, "y": 0}, "targets": [{"expr": "sum(rate(notification_delivery_latency_seconds_bucket[5m])) by (le)", "refId": "A"}]},
+    {"type": "timeseries", "title": "Failed and cancelled", "gridPos": {"h": 6, "w": 12, "x": 0, "y": 6}, "targets": [{"expr": "sum by (status) (rate(notifications_total{status=~\"failed|cancelled\"}[5m]))", "refId": "A"}]}
+  ]
+}

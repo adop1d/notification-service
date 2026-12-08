@@ -1,0 +1,25 @@
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: notifications-backendconfig
+  namespace: notifications
+spec:
+  securityPolicy:
+    name: notifications-production-armor
+---
+apiVersion: networking.gke.io/v1beta1
+kind: FrontendConfig
+metadata:
+  name: notifications-frontendconfig
+  namespace: notifications
+spec:
+  sslPolicy: notifications-production-tls12
+---
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: notifications-api-cert
+  namespace: notifications
+spec:
+  domains:
+    - api.production.example.com

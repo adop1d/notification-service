@@ -7,15 +7,26 @@ export class TimeoutError extends Error {
 
 const DEFAULT_TIMEOUT_MS = Number(process.env.E2E_TIMEOUT_MS || 20000);
 
+let baseUrl = (process.env.BASE_URL || 'http://localhost:8080').replace(/\/$/, '');
+let wsUrlOverride = process.env.WS_URL ? process.env.WS_URL.replace(/\/$/, '') : null;
+let defaultToken = process.env.E2E_TOKEN || '';
+
+/** Point the client at another environment; used by staging/production E2E. */
+export function configure({ baseUrl: url, token, wsUrl } = {}) {
+  if (url) baseUrl = url.replace(/\/$/, '');
+  if (wsUrl) wsUrlOverride = wsUrl.replace(/\/$/, '');
+  if (token !== undefined) defaultToken = token;
+}
+
 function wsBase() {
-  if (process.env.WS_URL) return process.env.WS_URL.replace(/\/$/, '');
-  const base = (process.env.BASE_URL || 'http://localhost:8080').replace(/\/$/, '');
-  return base.replace(/^http/, 'ws');
+  if (wsUrlOverride) return wsUrlOverride;
+  return baseUrl.replace(/^http/, 'ws');
 }
 
 export class WsClient {
-  constructor(userId) {
+  constructor(userId, token = defaultToken) {
     this.url = `${wsBase()}/ws/notifications?userId=${encodeURIComponent(userId)}`;
+    this.protocols = token ? ['bearer', token] : undefined;
     this.messages = [];
     this.waiters = [];
     this.socket = null;
@@ -29,7 +40,9 @@ export class WsClient {
       }, timeoutMs);
 
       try {
-        this.socket = new WebSocket(this.url);
+        this.socket = this.protocols
+          ? new WebSocket(this.url, this.protocols)
+          : new WebSocket(this.url);
       } catch (error) {
         clearTimeout(timer);
         reject(error);

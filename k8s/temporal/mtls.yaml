@@ -1,0 +1,94 @@
+# Temporal mTLS. cert-manager must be installed before this file is applied.
+# The CA lives in the cert-manager namespace so a ClusterIssuer can read it;
+# leaf certificates are issued into the temporal and notifications namespaces.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: temporal-selfsigned
+  namespace: cert-manager
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: temporal-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: temporal-ca
+  secretName: temporal-ca
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: temporal-selfsigned
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: temporal-ca
+spec:
+  ca:
+    secretName: temporal-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: temporal-internode
+  namespace: temporal
+spec:
+  secretName: temporal-internode-tls
+  duration: 8760h
+  renewBefore: 720h
+  commonName: temporal-internode
+  dnsNames:
+    - temporal-internode
+  usages:
+    - server auth
+    - client auth
+  issuerRef:
+    name: temporal-ca
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: temporal-frontend
+  namespace: temporal
+spec:
+  secretName: temporal-frontend-tls
+  duration: 8760h
+  renewBefore: 720h
+  commonName: temporal-frontend
+  dnsNames:
+    - temporal-frontend
+    - temporal-frontend.temporal
+    - temporal-frontend.temporal.svc
+    - temporal-frontend.temporal.svc.cluster.local
+  usages:
+    - server auth
+    - client auth
+  issuerRef:
+    name: temporal-ca
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: temporal-client
+  namespace: notifications
+spec:
+  secretName: temporal-client-tls
+  duration: 8760h
+  renewBefore: 720h
+  commonName: temporal-client
+  dnsNames:
+    - temporal-client
+  usages:
+    - client auth
+  issuerRef:
+    name: temporal-ca
+    kind: ClusterIssuer

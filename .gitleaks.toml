@@ -1,0 +1,20 @@
+title = "Notification system"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Test fixtures, generated local config, and documentation examples only"
+paths = [
+  '''backend/src/test/resources/.*''',
+  '''backend/src/test/java/.*''',
+  '''frontend/src/.*\.test\.js''',
+  '''specs/.*\.md''',
+  '''ops/.*\.md''',
+  '''.*\.example''',
+  '''docker-compose\.ya?ml''',
+]
+regexes = [
+  '''AKIAIOSFODNN7EXAMPLE''',
+  '''not-a-real-secret''',
+]

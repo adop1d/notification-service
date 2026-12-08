@@ -1,0 +1,244 @@
+# Temporal production values. Chart 1.8.0 / server 1.32.2; keep in sync with
+# versions.env. `<TEMPORAL_DB_HOST>` is replaced by CD from
+# `terraform output temporal_private_ip` before `helm upgrade --install`.
+serviceAccount:
+  create: false
+  name: temporal
+
+server:
+  image:
+    repository: temporalio/server
+    tag: "1.32.2"
+  replicaCount: 3
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  additionalVolumes:
+    - name: temporal-db-ca
+      secret:
+        secretName: temporal-db-ca
+  additionalVolumeMounts:
+    - name: temporal-db-ca
+      mountPath: /etc/temporal/db-ca
+      readOnly: true
+  metrics:
+    serviceMonitor:
+      enabled: true
+      interval: 30s
+      additionalLabels:
+        release: prometheus
+  frontend:
+    replicaCount: 3
+    containerSecurityContext: &containerSecurity
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
+    podDisruptionBudget:
+      minAvailable: 1
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: frontend
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: "2"
+        memory: 2Gi
+  history:
+    replicaCount: 3
+    containerSecurityContext: *containerSecurity
+    podDisruptionBudget:
+      minAvailable: 1
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: history
+    resources:
+      requests:
+        cpu: "1"
+        memory: 2Gi
+      limits:
+        cpu: "4"
+        memory: 4Gi
+  matching:
+    replicaCount: 3
+    containerSecurityContext: *containerSecurity
+    podDisruptionBudget:
+      minAvailable: 1
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: matching
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: "2"
+        memory: 2Gi
+  worker:
+    replicaCount: 3
+    containerSecurityContext: *containerSecurity
+    podDisruptionBudget:
+      minAvailable: 1
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: worker
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: "2"
+        memory: 2Gi
+  tls:
+    internode:
+      enabled: true
+      secretName: temporal-internode-tls
+      mountPath: /etc/temporal/tls/internode
+      requireClientAuth: true
+      serverName: temporal-internode
+    frontend:
+      enabled: true
+      secretName: temporal-frontend-tls
+      mountPath: /etc/temporal/tls/frontend
+      requireClientAuth: true
+      serverName: temporal-frontend
+  config:
+    persistence:
+      defaultStore: default
+      visibilityStore: visibility
+      # Immutable after the first deployment.
+      numHistoryShards: 512
+      datastores:
+        default:
+          sql:
+            createDatabase: false
+            manageSchema: false
+            pluginName: postgres12
+            driverName: postgres12
+            databaseName: temporal
+            connectAddr: "<TEMPORAL_DB_HOST>:5432"
+            connectProtocol: tcp
+            user: temporal
+            existingSecret: temporal-db-secret
+            secretKey: password
+            maxConns: 20
+            maxIdleConns: 10
+            tls:
+              enabled: true
+              caFile: /etc/temporal/db-ca/ca.crt
+              enableHostVerification: true
+              serverName: "<TEMPORAL_DB_HOST>"
+        visibility:
+          sql:
+            createDatabase: false
+            manageSchema: false
+            pluginName: postgres12
+            driverName: postgres12
+            databaseName: temporal
+            connectAddr: "<TEMPORAL_DB_HOST>:5432"
+            connectProtocol: tcp
+            user: temporal
+            existingSecret: temporal-db-secret
+            secretKey: password
+            maxConns: 10
+            maxIdleConns: 5
+            tls:
+              enabled: true
+              caFile: /etc/temporal/db-ca/ca.crt
+              enableHostVerification: true
+              serverName: "<TEMPORAL_DB_HOST>"
+    namespaces:
+      create: false
+
+admintools:
+  image:
+    repository: temporalio/admin-tools
+    tag: "1.32.2"
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+  additionalVolumes:
+    - name: temporal-db-ca
+      secret:
+        secretName: temporal-db-ca
+  additionalVolumeMounts:
+    - name: temporal-db-ca
+      mountPath: /etc/temporal/db-ca
+      readOnly: true
+
+schema:
+  useHelmHooks: true
+  backoffLimit: 100
+  ttlSecondsAfterFinished: 86400
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+web:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: temporalio/ui
+    tag: "2.56.1"
+  service:
+    type: ClusterIP
+    port: 8080
+    annotations:
+      cloud.google.com/backend-config: '{"default":"temporal-ui-backendconfig"}'
+      cloud.google.com/neg: '{"ingress": true}'
+  ingress:
+    enabled: false
+  tls:
+    enabled: true
+    secretName: temporal-frontend-tls
+    mountPath: /etc/temporal/tls
+    serverName: temporal-frontend
+    enableHostVerification: true
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

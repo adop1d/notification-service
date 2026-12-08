@@ -69,10 +69,16 @@ button:disabled {
   gap: 12px;
 }
 
-.user-bar form {
+.signed-in {
   display: flex;
-  align-items: end;
-  gap: 8px;
+  align-items: center;
+  gap: 12px;
+}
+
+.config-error {
+  max-width: 640px;
+  margin: 10vh auto;
+  padding: 24px;
 }
 
 .filters label {

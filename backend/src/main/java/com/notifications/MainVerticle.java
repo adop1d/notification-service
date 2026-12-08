@@ -1,9 +1,22 @@
 package com.notifications;
 
+import com.notifications.api.CorsPolicy;
 import com.notifications.api.NotificationVerticle;
-import com.notifications.api.OpenAPIHandler;
-import com.notifications.concurrency.NotificationLockRegistry;
+import com.notifications.auth.AuthHandler;
+import com.notifications.auth.JwksCache;
+import com.notifications.auth.TokenVerifier;
+import com.notifications.config.AppConfig;
+import com.notifications.config.ConfigurationException;
+import com.notifications.delivery.DeliveryBus;
+import com.notifications.delivery.DeliveryConsumer;
+import com.notifications.delivery.LocalDeliveryBus;
+import com.notifications.delivery.PubSubDeliveryBus;
+import com.notifications.observability.StructuredLogger;
+import com.notifications.observability.Telemetry;
+import com.notifications.persistence.DataSourceFactory;
 import com.notifications.persistence.NotificationRepository;
+import com.notifications.persistence.WebSocketPresenceRepository;
+import com.notifications.ratelimit.TokenBucketRateLimiter;
 import com.notifications.temporal.NotificationDeliveryWorkflowImpl;
 import com.notifications.temporal.activities.*;
 import com.notifications.websocket.WebSocketSessionManager;
@@ -12,171 +25,325 @@ import io.vertx.core.AbstractVerticle;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
+import io.vertx.core.http.HttpServerOptions;
 
+import io.opentelemetry.api.OpenTelemetry;
+import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
+import io.grpc.netty.shaded.io.netty.handler.ssl.SslContext;
+import io.opentelemetry.instrumentation.jdbc.datasource.JdbcTelemetry;
 import io.temporal.client.WorkflowClient;
+import io.temporal.client.WorkflowClientOptions;
+import io.temporal.opentelemetry.OpenTelemetryPlugin;
 import io.temporal.serviceclient.RpcRetryOptions;
 import io.temporal.serviceclient.WorkflowServiceStubs;
 import io.temporal.serviceclient.WorkflowServiceStubsOptions;
 import io.temporal.worker.Worker;
 import io.temporal.worker.WorkerFactory;
+import io.temporal.worker.WorkerFactoryOptions;
+import io.temporal.worker.WorkerOptions;
 
+import javax.sql.DataSource;
+
+import java.io.File;
+import java.sql.Connection;
 import java.time.Duration;
+import java.util.Map;
 
 /**
- * Vert.x entry point. Deploys the NotificationVerticle (HTTP server) and starts
- * a Temporal worker so Temporal SDK calls never run on the Vert.x event loop.
- *
- * Fail-fast: if the Temporal server is unavailable at startup, the process
- * exits with a non-zero code — no silent best-effort mode. Durable
- * orchestration requires Temporal to be operational.
+ * Vert.x entry point. Reads the complete configuration before opening any
+ * socket, then starts the API, the Temporal worker, or both according to
+ * SERVICE_ROLE. Fail-fast: an invalid value or unreachable Temporal server
+ * fails deployment so the process exits non-zero.
  */
 public class MainVerticle extends AbstractVerticle {
 
+    private final Map<String, String> environment;
+    private final StructuredLogger log = new StructuredLogger("startup");
+    private DataSource dataSource;
+    private WorkerFactory workerFactory;
+    private WorkflowServiceStubs serviceStubs;
+    private DeliveryBus deliveryBus;
+    private OpenTelemetryPlugin otelPlugin;
+
+    public MainVerticle() {
+        this(System.getenv());
+    }
+
+    MainVerticle(Map<String, String> environment) {
+        this.environment = Map.copyOf(environment);
+    }
+
     @Override
     public void start(Promise<Void> startPromise) {
-        // Resolve configuration first so activity dependencies can be built below.
-        String temporalAddress = System.getenv("TEMPORAL_ADDRESS");
-        if (temporalAddress == null || temporalAddress.isBlank()) {
-            temporalAddress = "localhost:7233";
+        AppConfig config;
+        try {
+            config = AppConfig.fromEnvironment(environment);
+        } catch (ConfigurationException e) {
+            startPromise.fail(e.getMessage());
+            return;
         }
-        String postgresUrl = System.getenv("POSTGRES_URL");
-        String postgresUser = System.getenv("POSTGRES_USER");
-        String postgresPassword = System.getenv("POSTGRES_PASSWORD");
-        if (postgresUrl == null) postgresUrl = "jdbc:postgresql://localhost:5432/notifications";
-        if (postgresUser == null) postgresUser = "notifications";
-        if (postgresPassword == null) postgresPassword = "notifications";
+        Telemetry.initialize(config);
 
-        WorkflowServiceStubs serviceStubs;
+        DataSource source;
+        try {
+            source = createDataSource(config);
+        } catch (Exception e) {
+            startPromise.fail("Failed to create PostgreSQL pool: " + e.getMessage());
+            return;
+        }
+        dataSource = source;
+        DataSource instrumented = source;
+        if (source != null && Telemetry.current() != null) {
+            OpenTelemetry otel = Telemetry.current().openTelemetry();
+            instrumented = JdbcTelemetry.create(otel).wrap(source);
+        }
+
+        DataSource connected = instrumented;
+        connectDataSource(connected)
+            .compose(ignored -> connectTemporal(config))
+            .onComplete(ar -> {
+                if (ar.failed()) {
+                    closeDataSource();
+                    startPromise.fail(ar.cause().getMessage());
+                    return;
+                }
+                startServices(config, connected, ar.result(), startPromise);
+            });
+    }
+
+    private Future<Void> connectDataSource(DataSource source) {
+        if (source == null) {
+            return Future.succeededFuture();
+        }
+        return vertx.<Void>executeBlocking(() -> {
+                try (Connection ignored = source.getConnection()) {
+                    return null;
+                }
+            })
+            .recover(error -> Future.failedFuture(
+                "PostgreSQL unavailable: " + error.getMessage()));
+    }
+
+    /**
+     * Connects eagerly so an unreachable Temporal server fails startup instead
+     * of surfacing on the first schedule request. Tests override this seam.
+     */
+    protected Future<WorkflowClient> connectTemporal(AppConfig config) {
+        String address = config.temporalAddress();
         try {
             WorkflowServiceStubsOptions.Builder stubsOpts =
                 WorkflowServiceStubsOptions.newBuilder()
-                    .setTarget(temporalAddress)
-                    // Keep schedule requests fast when Temporal is down; the
-                    // default retry window is 60s.
+                    .setTarget(address)
                     .setRpcTimeout(Duration.ofSeconds(5))
                     .setRpcRetryOptions(
                         RpcRetryOptions.newBuilder()
                             .setExpiration(Duration.ofSeconds(5))
                             .build());
+            otelPlugin = OpenTelemetryPlugin.newBuilder()
+                .setOpenTelemetry(Telemetry.current().openTelemetry())
+                .setServiceName(config.otelServiceName())
+                .build();
+            otelPlugin.configureServiceStubs(stubsOpts);
+            if (config.temporalTlsEnabled()) {
+                stubsOpts.setSslContext(clientSslContext(config));
+            }
             serviceStubs = WorkflowServiceStubs.newServiceStubs(stubsOpts.build());
         } catch (Exception e) {
-            startPromise.fail("Temporal server unavailable at " + temporalAddress
-                + " — durable orchestration requires Temporal. Start Temporal and retry: " + e.getMessage());
-            return;
+            return Future.failedFuture("Temporal server unavailable at " + address
+                + " — durable orchestration requires Temporal. Start Temporal and retry: "
+                + e.getMessage());
         }
 
-        // newServiceStubs is lazy; connect eagerly so an unreachable Temporal
-        // fails startup instead of surfacing on the first schedule request.
-        // connect() blocks, so it must run on a worker thread, never the event loop.
-        final String address = temporalAddress;
-        final String dbUrl = postgresUrl;
-        final String dbUser = postgresUser;
-        final String dbPassword = postgresPassword;
-        vertx.executeBlocking(() -> {
-            serviceStubs.connect(Duration.ofSeconds(5));
-            return null;
-        }).onComplete(connectAr -> {
-            if (connectAr.failed()) {
-                startPromise.fail("Temporal server unavailable at " + address
-                    + " — durable orchestration requires Temporal. Start Temporal and retry: "
-                    + connectAr.cause().getMessage());
+        return vertx.executeBlocking(() -> {
+                serviceStubs.connect(Duration.ofSeconds(5));
+                return serviceStubs;
+            })
+            .map(stubs -> {
+                WorkflowClientOptions.Builder clientOpts = WorkflowClientOptions.newBuilder();
+                otelPlugin.configureWorkflowClient(clientOpts);
+                return WorkflowClient.newInstance(stubs, clientOpts.build());
+            })
+            .recover(error -> Future.failedFuture("Temporal server unavailable at " + address
+                + " — durable orchestration requires Temporal. Start Temporal and retry: "
+                + error.getMessage()));
+    }
+
+    /**
+     * mTLS to the Temporal frontend: the frontend verifies this client cert,
+     * and we verify the server against the cluster CA.
+     */
+    private SslContext clientSslContext(AppConfig config) throws Exception {
+        return GrpcSslContexts.forClient()
+            .trustManager(new File(config.temporalTlsCaPath()))
+            .keyManager(new File(config.temporalTlsCertPath()),
+                new File(config.temporalTlsKeyPath()))
+            .build();
+    }
+
+    /** Tests override this seam; production uses the validated Cloud SQL connection. */
+    protected DataSource createDataSource(AppConfig config) {
+        return DataSourceFactory.create(config.postgresUrl(), config.postgresUser(),
+            config.postgresPassword(), config.postgresSslRootCertPath(),
+            config.dbPoolMaxSize(), config.dbPoolMinIdle());
+    }
+
+    private void startServices(AppConfig config, DataSource source,
+                               WorkflowClient workflowClient, Promise<Void> startPromise) {
+        String instanceId = System.getenv().getOrDefault("POD_NAME",
+            System.getenv().getOrDefault("HOSTNAME", "local"));
+        WebSocketPresenceRepository presence = new WebSocketPresenceRepository(source);
+        WebSocketSessionManager sessionManager =
+            new WebSocketSessionManager(vertx, presence, instanceId);
+        NotificationRepository repository = new NotificationRepository(source);
+
+        boolean apiRole = "api".equals(config.serviceRole()) || "all".equals(config.serviceRole());
+        boolean workerRole = "worker".equals(config.serviceRole())
+            || "all".equals(config.serviceRole());
+
+        createDeliveryBus(config, instanceId).onComplete(busAr -> {
+            if (busAr.failed()) {
+                closeDataSource();
+                startPromise.fail("Failed to start delivery transport: "
+                    + busAr.cause().getMessage());
                 return;
             }
-            startWithTemporal(serviceStubs, dbUrl, dbUser, dbPassword,
-                address, startPromise);
+            deliveryBus = busAr.result();
+            startWorkerAndApi(config, repository, presence, sessionManager,
+                workflowClient, apiRole, workerRole, startPromise);
         });
     }
 
-    private void startWithTemporal(WorkflowServiceStubs serviceStubs,
-                                   String postgresUrl, String postgresUser,
-                                   String postgresPassword, String temporalAddress,
-                                   Promise<Void> startPromise) {
-        WorkflowClient workflowClient = WorkflowClient.newInstance(serviceStubs);
-        WorkerFactory workerFactory = WorkerFactory.newInstance(workflowClient);
+    private Future<DeliveryBus> createDeliveryBus(AppConfig config, String instanceId) {
+        if (!"pubsub".equals(config.deliveryTransport())) {
+            return Future.succeededFuture(new LocalDeliveryBus());
+        }
+        PubSubDeliveryBus bus = PubSubDeliveryBus.create(new PubSubDeliveryBus.Options(
+            config.pubsubProjectId(), config.pubsubTopic(), config.pubsubSubscriptionPrefix(),
+            instanceId, config.pubsubAckDeadlineSeconds(),
+            config.pubsubMessageRetentionSeconds(),
+            (int) config.pubsubSubscriptionTtlSeconds(), true
+        ));
+        return bus.start().map(bus);
+    }
 
-        // Shared dependencies injected into activities so they can access
-        // WebSocket sessions, PostgreSQL persistence and the cancel/push lock.
-        WebSocketSessionManager sessionManager = new WebSocketSessionManager();
-        NotificationRepository repository = new NotificationRepository(
-            postgresUrl, postgresUser, postgresPassword
-        );
-        NotificationLockRegistry lockRegistry = new NotificationLockRegistry();
-
-        // Dedicated worker so Temporal SDK blocking calls don't block the event loop.
-        Worker workflowWorker = workerFactory.newWorker("notification-delivery-task-queue");
-
-        workflowWorker.registerWorkflowImplementationTypes(NotificationDeliveryWorkflowImpl.class);
-        workflowWorker.registerActivitiesImplementations(
-            new CheckConnectionActivity(sessionManager),
-            new PushWebSocketActivity((userId, message) -> {
-                io.vertx.core.http.ServerWebSocket session = sessionManager.getSession(userId);
-                if (session == null) {
-                    return Future.succeededFuture(false);
+    private void startWorkerAndApi(AppConfig config, NotificationRepository repository,
+                                   WebSocketPresenceRepository presence,
+                                   WebSocketSessionManager sessionManager,
+                                   WorkflowClient workflowClient, boolean apiRole,
+                                   boolean workerRole, Promise<Void> startPromise) {
+        if (workerRole && workflowClient != null) {
+            try {
+                WorkerOptions workerOptions = WorkerOptions.newBuilder()
+                    .setMaxConcurrentActivityExecutionSize(
+                        config.workerMaxConcurrentActivities())
+                    .setMaxConcurrentWorkflowTaskExecutionSize(
+                        config.workerMaxConcurrentWorkflowTasks())
+                    .build();
+                WorkerFactoryOptions.Builder factoryOptions = WorkerFactoryOptions.newBuilder();
+                if (otelPlugin != null) {
+                    otelPlugin.configureWorkerFactory(factoryOptions);
                 }
-                Promise<Boolean> written = Promise.promise();
-                vertx.runOnContext(v -> {
-                    try {
-                        session.writeTextMessage(message, ar -> {
-                            if (ar.succeeded()) {
-                                written.complete(true);
-                            } else {
-                                written.fail(ar.cause());
-                            }
-                        });
-                    } catch (Exception e) {
-                        written.fail(e);
+                WorkerFactory factory = otelPlugin == null
+                    ? WorkerFactory.newInstance(workflowClient)
+                    : WorkerFactory.newInstance(workflowClient, factoryOptions.build());
+                Worker worker = factory.newWorker("notification-delivery-task-queue",
+                    workerOptions);
+                worker.registerWorkflowImplementationTypes(NotificationDeliveryWorkflowImpl.class);
+                worker.registerActivitiesImplementations(
+                    new CheckConnectionActivity(presence),
+                    new PushWebSocketActivity(deliveryBus, repository),
+                    new PersistDeliveryActivity(repository),
+                    new RetryWithBackoffActivity(config.retryInitialBackoffMs())
+                );
+                factory.start();
+                workerFactory = factory;
+                log.info("temporal_worker_started", "temporal.address", config.temporalAddress());
+            } catch (Exception e) {
+                closeDataSource();
+                startPromise.fail("Failed to start Temporal worker: " + e.getMessage());
+                return;
+            }
+        }
+
+        if (apiRole) {
+            boolean authEnabled = "identity-platform".equals(config.authMode());
+            AuthHandler authHandler = null;
+            TokenBucketRateLimiter rateLimiter = null;
+            if (authEnabled) {
+                JwksCache jwks = JwksCache.remote(config.authJwksUrl(), Duration.ofMinutes(5));
+                authHandler = new AuthHandler(new TokenVerifier(
+                    config.authIssuer(), config.authAudience(), jwks, Duration.ofSeconds(60)));
+                rateLimiter = new TokenBucketRateLimiter(
+                    config.rateLimitRequestsPerMinute(),
+                    config.rateLimitIpRequestsPerMinute(),
+                    config.rateLimitBurst(),
+                    config.wsHandshakeRatePerMinute());
+            }
+            CorsPolicy corsPolicy = config.corsAllowedOrigins().isEmpty()
+                ? null : new CorsPolicy(config.corsAllowedOrigins(), false);
+            HttpServerOptions serverOptions = new HttpServerOptions()
+                .setIdleTimeout(config.wsIdleTimeoutSeconds())
+                .setMaxWebSocketFrameSize((int) config.wsMaxFrameBytes())
+                .setMaxWebSocketMessageSize((int) config.wsMaxMessageBytes());
+            NotificationVerticle apiVerticle = new NotificationVerticle(
+                repository, sessionManager, workflowClient,
+                config.httpPort(), config.shutdownGraceSeconds(),
+                authHandler, corsPolicy, rateLimiter, serverOptions
+            );
+            new DeliveryConsumer(repository, sessionManager, deliveryBus,
+                config.pubsubTopic()).start().onComplete(consumerAr -> {
+                if (consumerAr.failed()) {
+                    startPromise.fail("Failed to start delivery consumer: "
+                        + consumerAr.cause().getMessage());
+                    return;
+                }
+                vertx.deployVerticle(apiVerticle).onComplete(ar -> {
+                    if (ar.succeeded()) {
+                        startPromise.complete();
+                        log.info("api_started", "http.port", config.httpPort());
+                    } else {
+                        startPromise.fail(ar.cause());
                     }
                 });
-                return written.future();
-            }, repository, lockRegistry),
-            new PersistDeliveryActivity(repository),
-            new RetryWithBackoffActivity(initialBackoffMs())
-        );
-
-        try {
-            workerFactory.start();
-        } catch (Exception e) {
-            startPromise.fail("Failed to start Temporal worker: " + e.getMessage());
-            return;
+            });
+        } else {
+            startPromise.complete();
         }
-        System.out.println("Temporal worker connected to " + temporalAddress);
-
-        // Deploy the API verticle (owns the HTTP server) and the OpenAPI contract server.
-        NotificationVerticle apiVerticle = new NotificationVerticle(
-            repository, sessionManager, workflowClient, lockRegistry
-        );
-        Future<String> apiDeploy = vertx.deployVerticle(apiVerticle);
-        Future<String> openApiDeploy = vertx.deployVerticle(new OpenAPIHandler());
-        Future.all(apiDeploy, openApiDeploy).onComplete(ar -> {
-            if (ar.succeeded()) {
-                startPromise.complete();
-                System.out.println("NotificationVerticle HTTP server started");
-            } else {
-                startPromise.fail(ar.cause());
-            }
-        });
     }
 
-    private static long initialBackoffMs() {
-        String raw = System.getenv("RETRY_INITIAL_BACKOFF_MS");
-        if (raw == null || raw.isBlank()) {
-            return 1_000;
+    @Override
+    public void stop(Promise<Void> stopPromise) {
+        if (deliveryBus != null) {
+            deliveryBus.close();
         }
-        try {
-            return Math.max(1, Long.parseLong(raw));
-        } catch (NumberFormatException e) {
-            return 1_000;
+        if (workerFactory != null) {
+            workerFactory.shutdown();
         }
+        if (serviceStubs != null) {
+            serviceStubs.shutdown();
+        }
+        closeDataSource();
+        stopPromise.complete();
+    }
+
+    private void closeDataSource() {
+        if (dataSource instanceof AutoCloseable closeable) {
+            try {
+                closeable.close();
+            } catch (Exception ignored) {
+                // Shutdown continues; the process is exiting.
+            }
+        }
+        dataSource = null;
     }
 
     public static void main(String[] args) {
         Vertx vertx = Vertx.vertx();
         vertx.deployVerticle(new MainVerticle(), ar -> {
             if (ar.succeeded()) {
-                System.out.println("MainVerticle deployed");
+                new StructuredLogger("startup").info("main_started");
             } else {
                 System.err.println("Failed to deploy MainVerticle: " + ar.cause().getMessage());
-                ar.cause().printStackTrace();
                 // A failed deployment must terminate the JVM so the container
                 // runtime restarts it instead of reporting a healthy process.
                 System.exit(1);

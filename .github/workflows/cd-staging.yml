@@ -1,0 +1,199 @@
+name: Deploy staging
+
+on:
+  workflow_run:
+    workflows: ["Build and sign images"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+  actions: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+env:
+  REGION: ${{ vars.GCP_REGION }}
+  PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  API_URL: https://api.staging.example.com
+
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Download image digests
+        uses: actions/download-artifact@v4
+        with:
+          name: image-digests
+          run-id: ${{ github.event.workflow_run.id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Read digests
+        id: digests
+        run: |
+          BACKEND=$(jq -r .backend image-digests.json)
+          FRONTEND=$(jq -r .frontend image-digests.json)
+          test -n "$BACKEND" && test -n "$FRONTEND"
+          echo "backend=$BACKEND" >> "$GITHUB_OUTPUT"
+          echo "frontend=$FRONTEND" >> "$GITHUB_OUTPUT"
+
+      - name: Record digests for promotion
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-digests
+          path: image-digests.json
+          retention-days: 30
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Terraform apply
+        working-directory: infra/envs/staging
+        env:
+          TF_VARS: ${{ secrets.GCP_STAGING_TFVARS }}
+        run: |
+          printf '%s' "$TF_VARS" > ci.tfvars
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.GCP_STATE_BUCKET }}"
+          terraform apply -input=false -auto-approve \
+            -var-file=ci.tfvars \
+            -var="frontend_image=${{ steps.digests.outputs.frontend }}"
+
+      - name: Read outputs
+        id: outputs
+        working-directory: infra/envs/staging
+        run: |
+          {
+            echo "cluster=$(terraform output -raw gke_cluster)"
+            echo "api=$(terraform output -raw api_domain)"
+            echo "auth_api_key=$(terraform output -raw auth_api_key)"
+            echo "temporal_db_host=$(terraform output -raw temporal_db_host)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Get GKE credentials
+        run: |
+          gcloud container clusters get-credentials "${{ steps.outputs.outputs.cluster }}" \
+            --region "$REGION" --project "$PROJECT_ID"
+
+      - name: Ensure cluster operators
+        run: |
+          if ! kubectl get crd certificates.cert-manager.io >/dev/null 2>&1; then
+            kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
+            kubectl wait --for=condition=Established crd/certificates.cert-manager.io --timeout=5m
+            kubectl rollout status deployment/cert-manager-webhook -n cert-manager --timeout=5m
+          fi
+          kubectl get crd externalsecrets.external-secrets.io >/dev/null
+
+      - uses: imranismail/setup-kustomize@v2
+
+      - name: Apply manifests
+        run: |
+          cd k8s/overlays/staging
+          kustomize edit set image notifications/backend=${{ steps.digests.outputs.backend }}
+          kubectl apply -k .
+
+      - name: Wait for secrets and certificates
+        run: |
+          kubectl wait --for=condition=Ready externalsecret/notifications-secret -n notifications --timeout=5m
+          kubectl wait --for=condition=Ready externalsecret/temporal-db -n temporal --timeout=5m
+          kubectl wait --for=condition=Ready externalsecret/temporal-db-ca -n temporal --timeout=5m
+          kubectl wait --for=condition=Ready certificate/temporal-client -n notifications --timeout=5m
+          kubectl wait --for=condition=Ready certificate/temporal-frontend -n temporal --timeout=5m
+          kubectl wait --for=condition=Ready certificate/temporal-internode -n temporal --timeout=5m
+
+      - name: Run database migration
+        run: |
+          kubectl delete job notifications-migrate -n notifications --ignore-not-found
+          kubectl apply -f k8s/base/migration-job.yaml
+          kubectl wait --for=condition=complete job/notifications-migrate \
+            -n notifications --timeout=10m
+
+      - name: Apply Temporal schema
+        env:
+          TEMPORAL_DB_HOST: ${{ steps.outputs.outputs.temporal_db_host }}
+        run: |
+          sed "s|<TEMPORAL_DB_HOST>|${TEMPORAL_DB_HOST}|g" k8s/temporal/schema-job.yaml | kubectl apply -f -
+          kubectl wait --for=condition=complete job/temporal-schema -n temporal --timeout=15m
+
+      - name: Install Temporal
+        env:
+          TEMPORAL_DB_HOST: ${{ steps.outputs.outputs.temporal_db_host }}
+        run: |
+          helm repo add temporal https://charts.temporal.io
+          helm repo update
+          helm upgrade --install temporal temporal/temporal \
+            --version 1.8.0 --namespace temporal \
+            -f infra/temporal/values-staging.yaml \
+            --set server.config.persistence.datastores.default.sql.connectAddr="${TEMPORAL_DB_HOST}:5432" \
+            --set server.config.persistence.datastores.visibility.sql.connectAddr="${TEMPORAL_DB_HOST}:5432" \
+            --set server.config.persistence.datastores.default.sql.tls.serverName="${TEMPORAL_DB_HOST}" \
+            --set server.config.persistence.datastores.visibility.sql.tls.serverName="${TEMPORAL_DB_HOST}" \
+            --wait --timeout 15m
+
+      - name: Apply Temporal namespace
+        run: |
+          kubectl delete job temporal-namespace -n temporal --ignore-not-found
+          kubectl apply -f k8s/temporal/namespace-job.yaml
+          kubectl wait --for=condition=complete job/temporal-namespace -n temporal --timeout=10m
+
+      - name: Deploy backend
+        run: |
+          kubectl rollout status deployment/backend-api -n notifications --timeout=10m
+          kubectl rollout status deployment/backend-worker -n notifications --timeout=10m
+          kubectl rollout status deployment/otel-collector -n notifications --timeout=5m
+
+      - name: Smoke check
+        run: |
+          curl -fsS --retry 30 --retry-delay 10 --retry-all-errors \
+            "https://${{ steps.outputs.outputs.api }}/health"
+
+      - name: Seed and sign in E2E test user
+        env:
+          E2E_EMAIL: e2e@example.com
+        run: |
+          node e2e/scripts/seed-test-user.mjs --project "$PROJECT_ID" --email "$E2E_EMAIL"
+          PASSWORD=$(gcloud secrets versions access latest \
+            --secret=notifications-e2e-user-password --project="$PROJECT_ID")
+          TOKEN=$(curl -fsS -X POST \
+            "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${{ steps.outputs.outputs.auth_api_key }}" \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$E2E_EMAIL\",\"password\":\"$PASSWORD\",\"returnSecureToken\":true}" \
+            | jq -r .idToken)
+          test "$TOKEN" != "null" && test -n "$TOKEN"
+          echo "::add-mask::$TOKEN"
+          echo "E2E_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+
+      - name: E2E against staging
+        run: |
+          node e2e/run.mjs --base-url "https://${{ steps.outputs.outputs.api }}" \
+            --token "$E2E_TOKEN"
+
+      - name: Cross-replica WebSocket delivery
+        run: |
+          node e2e/scripts/verify-cross-replica-ws.mjs \
+            --base-url "https://${{ steps.outputs.outputs.api }}" \
+            --token "$E2E_TOKEN"
+
+      - name: Rollback on failure
+        if: failure()
+        run: |
+          kubectl rollout undo deployment/backend-api -n notifications || true
+          kubectl rollout undo deployment/backend-worker -n notifications || true
+          helm rollback temporal -n temporal --wait || true

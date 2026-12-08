@@ -26,7 +26,7 @@ class PersistDeliveryActivityTest {
         boolean persistCalled = false;
 
         public TestNotificationRepository() {
-            super("jdbc:postgresql://localhost:5432/notifications", "notifications", "notifications");
+            super(null);
         }
 
         @Override

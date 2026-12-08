@@ -1,0 +1,82 @@
+# Applied by CD before the Temporal Helm rollout. parallelism/completions 1
+# makes the schema update a single-writer operation; both commands are
+# idempotent because the schema version table tracks what has run.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: temporal-schema
+  namespace: temporal
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 86400
+  parallelism: 1
+  completions: 1
+  template:
+    metadata:
+      labels:
+        app: temporal-schema
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: temporal
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: schema
+          image: temporalio/admin-tools:1.32.2
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              if [ -z "$SQL_HOST" ] || [ "$SQL_HOST" = "<TEMPORAL_DB_HOST>" ]; then
+                echo "TEMPORAL_DB_HOST was not substituted" >&2
+                exit 1
+              fi
+              TOOL="temporal-sql-tool --plugin postgres12 --ep $SQL_HOST -p 5432 -u $SQL_USER --pw $SQL_PASSWORD --db temporal"
+              $TOOL setup-schema -v 0.0
+              $TOOL update-schema --schema-dir /etc/temporal/schema/postgresql/v12/temporal/versioned
+              $TOOL update-schema --schema-dir /etc/temporal/schema/postgresql/v12/visibility/versioned
+          env:
+            - name: SQL_HOST
+              value: "<TEMPORAL_DB_HOST>"
+            - name: SQL_USER
+              value: "temporal"
+            - name: SQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: temporal-db-secret
+                  key: password
+            - name: SQL_TLS
+              value: "true"
+            - name: SQL_TLS_CA_FILE
+              value: /etc/temporal/db-ca/ca.crt
+            - name: SQL_TLS_SERVER_NAME
+              value: "<TEMPORAL_DB_HOST>"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: db-ca
+              mountPath: /etc/temporal/db-ca
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: db-ca
+          secret:
+            secretName: temporal-db-ca
+        - name: tmp
+          emptyDir: {}

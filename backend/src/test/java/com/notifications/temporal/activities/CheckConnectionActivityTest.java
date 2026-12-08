@@ -1,53 +1,48 @@
 package com.notifications.temporal.activities;
 
-import com.notifications.websocket.WebSocketSessionManager;
-import io.vertx.core.http.ServerWebSocket;
-import org.junit.jupiter.api.Test;
+import com.notifications.persistence.WebSocketPresenceRepository;
+import io.vertx.core.Future;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Proxy;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import static org.junit.jupiter.api.Assertions.*;
-
-/**
- * T008: Unit test for CheckConnectionActivity.
- * Verifies activity checks WebSocketSessionManager for an active session
- * for the given userId; returns connected/disconnected status.
- */
 class CheckConnectionActivityTest {
 
-    /** Creates a no-op ServerWebSocket stub via dynamic proxy. */
-    private static ServerWebSocket stubSession() {
-        return (ServerWebSocket) Proxy.newProxyInstance(
-            ServerWebSocket.class.getClassLoader(),
-            new Class<?>[]{ServerWebSocket.class},
-            (proxy, method, args) -> {
-                Class<?> returnType = method.getReturnType();
-                if (returnType == void.class) return null;
-                if (returnType == boolean.class || returnType == Boolean.class) return false;
-                if (returnType == ServerWebSocket.class) return proxy;
-                return null;
-            }
-        );
+    @Test
+    @DisplayName("Reads presence across replicas, not only the local session map")
+    void returnsTrueWhenUserIsPresentGlobally() {
+        StubPresence presence = new StubPresence(true);
+
+        assertTrue(new CheckConnectionActivity(presence).checkConnection("user-1"));
     }
 
     @Test
-    @DisplayName("Returns false when user has no active session")
-    void returnsFalseWhenDisconnected() {
-        WebSocketSessionManager sessionManager = new WebSocketSessionManager();
-        CheckConnectionActivity activity = new CheckConnectionActivity(sessionManager);
-        assertFalse(activity.checkConnection("user-1"),
-            "User with no session should be reported as disconnected");
+    @DisplayName("Returns false when the user is not present globally")
+    void returnsFalseWhenUserIsAbsent() {
+        StubPresence presence = new StubPresence(false);
+
+        assertFalse(new CheckConnectionActivity(presence).checkConnection("user-1"));
     }
 
     @Test
-    @DisplayName("Returns true when user has an active session")
-    void returnsTrueWhenConnected() {
-        WebSocketSessionManager sessionManager = new WebSocketSessionManager();
-        sessionManager.register("user-1", stubSession());
+    @DisplayName("Returns false when no presence repository is available")
+    void returnsFalseWithoutRepository() {
+        assertFalse(new CheckConnectionActivity(null).checkConnection("user-1"));
+    }
 
-        CheckConnectionActivity activity = new CheckConnectionActivity(sessionManager);
-        assertTrue(activity.checkConnection("user-1"),
-            "User with registered session should be reported as connected");
+    private static final class StubPresence extends WebSocketPresenceRepository {
+        private final boolean present;
+
+        StubPresence(boolean present) {
+            super(null);
+            this.present = present;
+        }
+
+        @Override
+        public Future<Boolean> isPresent(String userId) {
+            return Future.succeededFuture(present);
+        }
     }
 }

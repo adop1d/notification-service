@@ -5,6 +5,7 @@ import App from '../src/App.jsx';
 import { scheduleNotification, listNotifications } from '../src/api.js';
 
 vi.mock('../src/api.js', () => ({
+  configureApi: vi.fn(),
   scheduleNotification: vi.fn(),
   listNotifications: vi.fn(),
   getNotification: vi.fn(),
@@ -12,7 +13,18 @@ vi.mock('../src/api.js', () => ({
 }));
 
 vi.mock('../src/useNotificationSocket.js', () => ({
+  configureSocket: vi.fn(),
   useNotificationSocket: vi.fn(() => 'connected'),
+}));
+
+vi.mock('../src/auth/AuthProvider.jsx', () => ({
+  useAuth: () => ({
+    enabled: false,
+    sub: 'alice',
+    user: null,
+    getToken: null,
+    signOut: vi.fn(),
+  }),
 }));
 
 function localInput(date) {
@@ -68,12 +80,12 @@ describe('ScheduleForm', () => {
       data: { id: 'n1', status: 'scheduled', temporalWorkflowId: 'notification-n1' },
     });
     render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
-    fillForm({ when: '2026-12-01T10:00' });
+    fillForm({ when: '2027-12-01T10:00' });
     fireEvent.click(screen.getByRole('button', { name: /schedule/i }));
 
     await waitFor(() => expect(scheduleNotification).toHaveBeenCalled());
     const payload = scheduleNotification.mock.calls[0][0];
-    expect(payload.scheduledAt).toBe(new Date('2026-12-01T10:00').toISOString());
+    expect(payload.scheduledAt).toBe(new Date('2027-12-01T10:00').toISOString());
     expect(payload.userId).toBe('alice');
     expect(payload.channel).toBe('websocket');
   });
@@ -169,7 +181,7 @@ describe('ScheduleForm', () => {
       title: 'Dup',
       body: 'Body',
       status: 'scheduled',
-      scheduledAt: '2026-12-01T10:00:00Z',
+      scheduledAt: '2027-12-01T10:00:00Z',
       attempts: 0,
       maxAttempts: 5,
       deliveredAt: null,
@@ -181,8 +193,6 @@ describe('ScheduleForm', () => {
       .mockResolvedValueOnce({ ok: true, status: 200, data: duplicate });
 
     render(<App />);
-    fireEvent.change(screen.getByLabelText(/user id/i), { target: { value: 'alice' } });
-    fireEvent.click(screen.getByRole('button', { name: /apply/i }));
     await waitFor(() => expect(listNotifications).toHaveBeenCalled());
 
     fillForm({ title: 'Dup' });

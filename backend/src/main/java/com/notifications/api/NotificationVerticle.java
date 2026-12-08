@@ -1,8 +1,12 @@
 package com.notifications.api;
 
-import com.notifications.concurrency.NotificationLockRegistry;
 import com.notifications.observability.MetricsRegistry;
 import com.notifications.observability.StructuredLogger;
+import com.notifications.observability.Telemetry;
+import com.notifications.auth.AuthException;
+import com.notifications.auth.AuthHandler;
+import com.notifications.ratelimit.RateLimitDecision;
+import com.notifications.ratelimit.TokenBucketRateLimiter;
 import com.notifications.persistence.NotificationRepository;
 import com.notifications.websocket.WebSocketSessionManager;
 import com.notifications.temporal.NotificationDeliveryWorkflow;
@@ -10,7 +14,11 @@ import com.notifications.temporal.NotificationDeliveryInput;
 
 import io.vertx.core.AbstractVerticle;
 import io.vertx.core.Future;
+import io.vertx.core.Handler;
 import io.vertx.core.Promise;
+import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpServer;
+import io.vertx.core.http.HttpServerOptions;
 import io.vertx.core.http.ServerWebSocket;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
@@ -21,14 +29,17 @@ import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
 
+import io.opentelemetry.api.trace.Span;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 
 /**
@@ -49,31 +60,54 @@ public class NotificationVerticle extends AbstractVerticle {
     private final NotificationRepository repository;
     private final WorkflowClient workflowClient;
     private final WebSocketSessionManager sessionManager;
-    private final NotificationLockRegistry lockRegistry;
+    private final int httpPort;
+    private final int shutdownGraceSeconds;
+    private final AuthHandler auth;
+    private final CorsPolicy cors;
+    private final TokenBucketRateLimiter rateLimiter;
+    private final HttpServerOptions serverOptions;
     private final ObjectMapper mapper = new ObjectMapper();
     private final StructuredLogger log = new StructuredLogger("notification-api");
-
-    public NotificationVerticle(String postgresUrl, String postgresUser,
-                                String postgresPassword, WebSocketSessionManager sessionManager,
-                                WorkflowClient workflowClient) {
-        this(new NotificationRepository(postgresUrl, postgresUser, postgresPassword),
-            sessionManager, workflowClient, new NotificationLockRegistry());
-    }
+    private HttpServer server;
+    private Buffer openApiContract;
 
     public NotificationVerticle(NotificationRepository repository,
                                 WebSocketSessionManager sessionManager,
                                 WorkflowClient workflowClient) {
-        this(repository, sessionManager, workflowClient, new NotificationLockRegistry());
+        this(repository, sessionManager, workflowClient, 8080, 30);
+    }
+
+    public NotificationVerticle(NotificationRepository repository,
+                                WebSocketSessionManager sessionManager,
+                                WorkflowClient workflowClient, int httpPort) {
+        this(repository, sessionManager, workflowClient, httpPort, 30);
     }
 
     public NotificationVerticle(NotificationRepository repository,
                                 WebSocketSessionManager sessionManager,
                                 WorkflowClient workflowClient,
-                                NotificationLockRegistry lockRegistry) {
+                                int httpPort, int shutdownGraceSeconds) {
+        this(repository, sessionManager, workflowClient, httpPort, shutdownGraceSeconds,
+            null, null, null, null);
+    }
+
+    public NotificationVerticle(NotificationRepository repository,
+                                WebSocketSessionManager sessionManager,
+                                WorkflowClient workflowClient,
+                                int httpPort, int shutdownGraceSeconds,
+                                AuthHandler auth,
+                                CorsPolicy cors,
+                                TokenBucketRateLimiter rateLimiter,
+                                HttpServerOptions serverOptions) {
         this.repository = repository;
         this.sessionManager = sessionManager;
         this.workflowClient = workflowClient;
-        this.lockRegistry = lockRegistry;
+        this.httpPort = httpPort;
+        this.shutdownGraceSeconds = shutdownGraceSeconds;
+        this.auth = auth;
+        this.cors = cors;
+        this.rateLimiter = rateLimiter;
+        this.serverOptions = serverOptions;
     }
 
     @Override
@@ -81,32 +115,170 @@ public class NotificationVerticle extends AbstractVerticle {
         Router router = Router.router(vertx);
         router.route().handler(BodyHandler.create());
         router.route().handler(ResponseContentTypeHandler.create());
+        router.route().handler(this::traceRequest);
+        router.route().handler(this::securityHeaders);
+
+        if (auth != null) {
+            router.route().failureHandler(AuthHandler::handleFailure);
+        }
+        if (cors != null) {
+            router.route("/api/v1/*").handler(cors.rest());
+        }
 
         router.get("/health").handler(this::health);
         router.get("/api/v1/health").handler(this::health);
         router.get("/metrics").handler(this::metrics);
+        openApiContract = loadOpenApiContract();
+        router.get("/api/v1/openapi.yaml").handler(this::openApi);
+        router.get("/openapi.yaml").handler(this::openApi);
 
         // REST routes
-        router.post("/api/v1/notifications").handler(this::scheduleNotification);
-        router.get("/api/v1/notifications").handler(this::listNotifications);
+        withRestGuards(router.post("/api/v1/notifications"), this::scheduleNotification);
+        withRestGuards(router.get("/api/v1/notifications"), this::listNotifications);
         // Register stats before :id so "stats" is not parsed as a UUID.
-        router.get("/api/v1/notifications/stats").handler(this::stats);
-        router.get("/api/v1/notifications/:id").handler(this::getNotification);
-        router.delete("/api/v1/notifications/:id").handler(this::cancelNotification);
+        withRestGuards(router.get("/api/v1/notifications/stats"), this::stats);
+        withRestGuards(router.get("/api/v1/notifications/:id"), this::getNotification);
+        withRestGuards(router.delete("/api/v1/notifications/:id"), this::cancelNotification);
 
         // WebSocket route
-        router.get("/ws/notifications").handler(this::websocketHandler);
+        io.vertx.ext.web.Route websocket = router.get("/ws/notifications");
+        if (cors != null) {
+            websocket.handler(cors.websocket());
+        }
+        if (auth != null) {
+            websocket.handler(auth.websocket()).handler(this::websocketRateLimit);
+        }
+        websocket.handler(this::websocketHandler);
 
-        vertx.createHttpServer()
-            .requestHandler(router)
-            .listen(8080, ar -> {
+        server = serverOptions == null ? vertx.createHttpServer()
+            : vertx.createHttpServer(serverOptions);
+        server.requestHandler(router)
+            .listen(httpPort, ar -> {
                 if (ar.succeeded()) {
                     startPromise.complete();
-                    System.out.println("NotificationVerticle HTTP server on port 8080");
+                    log.info("api_listening", "http.port", httpPort);
                 } else {
                     startPromise.fail(ar.cause());
                 }
             });
+    }
+
+    @Override
+    public void stop(Promise<Void> stopPromise) {
+        if (server == null) {
+            stopPromise.complete();
+            return;
+        }
+        long timer = vertx.setTimer(Math.max(1, shutdownGraceSeconds) * 1000L,
+            ignored -> stopPromise.tryComplete());
+        server.close().onComplete(ar -> {
+            vertx.cancelTimer(timer);
+            stopPromise.tryComplete();
+        });
+    }
+
+    private void openApi(RoutingContext rc) {
+        if (openApiContract == null) {
+            rc.response().setStatusCode(404).end("OpenAPI contract not found");
+            return;
+        }
+        rc.response()
+            .putHeader("Content-Type", "application/yaml")
+            .end(openApiContract);
+    }
+
+    private static Buffer loadOpenApiContract() {
+        try (InputStream in = NotificationVerticle.class.getClassLoader()
+            .getResourceAsStream("contracts/openapi.yaml")) {
+            return in == null ? null : Buffer.buffer(in.readAllBytes());
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private void securityHeaders(RoutingContext rc) {
+        rc.response()
+            .putHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+            .putHeader("X-Content-Type-Options", "nosniff")
+            .putHeader("X-Frame-Options", "DENY");
+        rc.next();
+    }
+
+    private void traceRequest(RoutingContext rc) {
+        Telemetry telemetry = Telemetry.current();
+        String method = rc.request().method().name();
+        String route = rc.normalizedPath();
+        long started = System.nanoTime();
+        if (telemetry == null || !telemetry.enabled()) {
+            rc.next();
+            return;
+        }
+        Span span = telemetry.startHttpServerSpan(method, route,
+            rc.request().isSSL() ? "https" : "http", rc.request().host());
+        rc.response().endHandler(ignored -> {
+            int status = rc.response().getStatusCode();
+            span.setAttribute("http.response.status_code", (long) status);
+            span.end();
+            log.info("http_request", "http.method", method, "http.route", route,
+                "http.status_code", status,
+                "duration_ms", (System.nanoTime() - started) / 1_000_000);
+        });
+        rc.next();
+    }
+
+    /* ---------- auth and rate-limit guards ---------- */
+    private void withRestGuards(io.vertx.ext.web.Route route,
+                                Handler<RoutingContext> handler) {
+        if (auth != null) {
+            route.handler(auth.rest()).handler(this::restRateLimit);
+        }
+        route.handler(handler);
+    }
+
+    private void restRateLimit(RoutingContext rc) {
+        if (rateLimiter == null) {
+            rc.next();
+            return;
+        }
+        RateLimitDecision decision = rateLimiter.allow(
+            AuthHandler.context(rc).subject(), remoteIp(rc));
+        if (decision.allowed()) {
+            rc.next();
+        } else {
+            TokenBucketRateLimiter.enforce(rc, decision);
+        }
+    }
+
+    private void websocketRateLimit(RoutingContext rc) {
+        if (rateLimiter == null) {
+            rc.next();
+            return;
+        }
+        RateLimitDecision decision = rateLimiter.allowWebSocketHandshake(
+            AuthHandler.context(rc).subject(), remoteIp(rc));
+        if (decision.allowed()) {
+            rc.next();
+        } else {
+            TokenBucketRateLimiter.enforce(rc, decision);
+        }
+    }
+
+    private String remoteIp(RoutingContext rc) {
+        return rc.request().remoteAddress() == null
+            ? "unknown" : rc.request().remoteAddress().host();
+    }
+
+    private boolean allowSelf(RoutingContext rc, String userId) {
+        if (auth == null) {
+            return true;
+        }
+        try {
+            AuthHandler.requireSelf(rc, userId);
+            return true;
+        } catch (AuthException e) {
+            rc.fail(e);
+            return false;
+        }
     }
 
     /* ---------- POST schedule ---------- */
@@ -117,6 +289,9 @@ public class NotificationVerticle extends AbstractVerticle {
 
             if (req.userId() == null || req.userId().isBlank()) {
                 sendError(rc, 400, "userId is required");
+                return;
+            }
+            if (!allowSelf(rc, req.userId())) {
                 return;
             }
             if (req.title() == null || req.title().isBlank() || req.title().length() > 200) {
@@ -205,6 +380,12 @@ public class NotificationVerticle extends AbstractVerticle {
 
     private void startWorkflow(RoutingContext rc, UUID id, String temporalWorkflowId,
                                ScheduleRequest req, Instant scheduledAt, String channel) {
+        if (workflowClient == null) {
+            repository.delete(id).onComplete(ignored ->
+                sendError(rc, 503,
+                    "Temporal unavailable; no durable schedule was created"));
+            return;
+        }
         WorkflowOptions options = WorkflowOptions.newBuilder()
             .setWorkflowId(temporalWorkflowId)
             .setTaskQueue("notification-delivery-task-queue")
@@ -254,6 +435,9 @@ public class NotificationVerticle extends AbstractVerticle {
             sendError(rc, 400, "userId is required");
             return;
         }
+        if (!allowSelf(rc, userId)) {
+            return;
+        }
         String status = rc.request().getParam("status");
         String from = rc.request().getParam("from");
         String to = rc.request().getParam("to");
@@ -291,7 +475,10 @@ public class NotificationVerticle extends AbstractVerticle {
         if (id == null) {
             return;
         }
-        repository.findById(id)
+        Future<java.util.Optional<NotificationRepository.NotificationRow>> lookup =
+            auth == null ? repository.findById(id)
+                : repository.findByIdAndUserId(id, AuthHandler.context(rc).subject());
+        lookup
             .onComplete(ar -> {
                 if (ar.succeeded() && ar.result().isPresent()) {
                     sendJson(rc, 200, toResponse(ar.result().get()));
@@ -310,7 +497,11 @@ public class NotificationVerticle extends AbstractVerticle {
             return;
         }
 
-        repository.findById(id).onComplete(ar -> {
+        Future<java.util.Optional<NotificationRepository.NotificationRow>> lookup =
+            auth == null ? repository.findById(id)
+                : repository.findByIdAndUserId(id, AuthHandler.context(rc).subject());
+
+        lookup.onComplete(ar -> {
             if (ar.failed()) {
                 sendError(rc, 500, "Query failed: " + ar.cause().getMessage());
                 return;
@@ -325,39 +516,29 @@ public class NotificationVerticle extends AbstractVerticle {
                 return;
             }
 
-            // Serialize the cancel update + signal against the push activity so
-            // either cancel wins (before write) or delivered wins (after write).
-            vertx.executeBlocking(() -> {
-                ReentrantLock lock = lockRegistry.lock(id);
-                try {
-                    boolean cancelled = repository.cancel(id)
-                        .toCompletionStage().toCompletableFuture().join();
-                    if (cancelled) {
-                        String workflowId = row.temporalWorkflowId() != null
-                            ? row.temporalWorkflowId() : "notification-" + id;
-                        try {
-                            WorkflowStub stub =
-                                workflowClient.newUntypedWorkflowStub(workflowId);
-                            stub.signal("cancel");
-                        } catch (Exception e) {
-                            // Workflow may already be complete; DB status is the source of truth.
-                            log.warn("cancel_signal_failed", "notificationId", id,
-                                "error", e.getMessage());
-                        }
-                    }
-                    return cancelled;
-                } finally {
-                    lockRegistry.unlock(id);
-                }
-            }).onComplete(cancelAr -> {
+            repository.cancel(id).onComplete(cancelAr -> {
                 if (cancelAr.failed()) {
                     sendError(rc, 500, "Cancel failed: " + cancelAr.cause().getMessage());
-                } else if (cancelAr.result()) {
-                    log.info("cancelled", "notificationId", id, "userId", row.userId());
-                    rc.response().setStatusCode(204).end();
-                } else {
-                    sendError(rc, 400, "Notification not in cancellable state");
+                    return;
                 }
+                if (!cancelAr.result()) {
+                    sendError(rc, 400, "Notification not in cancellable state");
+                    return;
+                }
+                String workflowId = row.temporalWorkflowId() != null
+                    ? row.temporalWorkflowId() : "notification-" + id;
+                if (workflowClient != null) {
+                    try {
+                        WorkflowStub stub = workflowClient.newUntypedWorkflowStub(workflowId);
+                        stub.signal("cancel");
+                    } catch (Exception e) {
+                        // Workflow may already be complete; DB status is the source of truth.
+                        log.warn("cancel_signal_failed", "notificationId", id,
+                            "error", e.getMessage());
+                    }
+                }
+                log.info("cancelled", "notificationId", id, "userId", row.userId());
+                rc.response().setStatusCode(204).end();
             });
         });
     }
@@ -391,9 +572,22 @@ public class NotificationVerticle extends AbstractVerticle {
 
     /* ---------- WebSocket endpoint ---------- */
     private void websocketHandler(RoutingContext rc) {
+        Telemetry telemetry = Telemetry.current();
+        Span span = telemetry != null && telemetry.enabled()
+            ? telemetry.startWebSocketConnectionSpan() : null;
         String userId = rc.request().getParam("userId");
         if (userId == null || userId.isBlank()) {
+            if (span != null) {
+                span.setAttribute("websocket.outcome", "unauthorized").end();
+            }
+            log.warn("websocket_rejected", "websocket.outcome", "unauthorized");
             rc.response().setStatusCode(400).end();
+            return;
+        }
+        if (!allowSelf(rc, userId)) {
+            if (span != null) {
+                span.setAttribute("websocket.outcome", "unauthorized").end();
+            }
             return;
         }
         rc.request().toWebSocket(ar -> {
@@ -403,8 +597,16 @@ public class NotificationVerticle extends AbstractVerticle {
                 ws.handler(buffer -> {
                     // Client messages are ignored; the server only pushes.
                 });
+                if (span != null) {
+                    span.setAttribute("websocket.outcome", "accepted").end();
+                }
+                log.info("websocket_connected", "websocket.outcome", "accepted");
                 signalReconnect(userId);
             } else {
+                if (span != null) {
+                    span.setAttribute("websocket.outcome", "forbidden").end();
+                }
+                log.warn("websocket_rejected", "websocket.outcome", "forbidden");
                 rc.response().setStatusCode(400).end();
             }
         });
@@ -412,6 +614,9 @@ public class NotificationVerticle extends AbstractVerticle {
 
     /** Reconnect short-circuits the workflow backoff for pending notifications. */
     private void signalReconnect(String userId) {
+        if (workflowClient == null) {
+            return;
+        }
         repository.findNonTerminalByUserId(userId).onComplete(ar -> {
             if (ar.failed()) {
                 return;

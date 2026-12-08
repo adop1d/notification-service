@@ -1,16 +1,22 @@
 openapi: 3.0.3
 info:
   title: Notification API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Scheduled notifications with durable Temporal orchestration and WebSocket delivery.
 
-    Extends `specs/001-scheduled-notifications/contracts/openapi.yaml` with:
-    - optional `Idempotency-Key` on schedule requests,
-    - `temporalWorkflowId` in notification responses,
-    - the cancellation cutoff: a notification can be cancelled only until its push is written to the user's WebSocket.
+    Version 1.2 preserves every v1.1 path, request field, success status, and success payload.
+    It adds the production security contract:
+    - OIDC bearer authentication on REST and WebSocket handshakes,
+    - owner enforcement (`userId` must equal the token subject),
+    - documented `401`, `403`, `404` (non-owner), and `429` responses with `Retry-After`.
+
+    The WebSocket handshake is described by the `x-websocket-auth` extension because OpenAPI
+    does not model the WebSocket upgrade.
 servers:
   - url: /api/v1
+security:
+  - bearerAuth: []
 paths:
   /notifications:
     post:
@@ -19,6 +25,8 @@ paths:
         Creates a durable schedule and starts a delivery workflow. If `Idempotency-Key` is
         supplied and a notification already exists for the same `userId` and key, the existing
         notification is returned with `200` and no second workflow is started.
+
+        `body.userId` must equal the authenticated token subject.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -49,10 +57,28 @@ paths:
                 $ref: '#/components/schemas/NotificationResponse'
         '400':
           description: Invalid request (e.g., past scheduled_at, empty title or body)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '503':
           description: Temporal unavailable; no durable schedule was created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     get:
       summary: List notifications for a user
+      description: |
+        `userId` must equal the authenticated token subject. Supplying `status` and a date
+        range follows the existing v1.1 precedence: the date range wins when both `from` and
+        `to` are present.
       parameters:
         - name: userId
           in: query
@@ -83,9 +109,18 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/NotificationResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
   /notifications/{id}:
     get:
       summary: Get notification detail
+      description: |
+        Returns the notification only when its owner matches the token subject. A notification
+        owned by another user is reported as `404` to avoid revealing its existence.
       parameters:
         - name: id
           in: path
@@ -100,14 +135,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NotificationResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
-          description: Notification not found
+          description: Notification not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
     delete:
       summary: Cancel a scheduled notification
       description: |
         Cancels the durable schedule and signals the workflow. Cancellation is honored only
         until the notification push is written to the user's WebSocket; once written, the
         notification is delivered and the request is rejected.
+
+        The caller must be the notification owner; another owner's id is reported as `404`.
       parameters:
         - name: id
           in: path
@@ -120,11 +165,25 @@ paths:
           description: Notification cancelled; it will never be delivered or retried
         '400':
           description: Notification is no longer cancellable (already delivered, already failed, or already cancelled)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
-          description: Notification not found
+          description: Notification not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
   /notifications/stats:
     get:
       summary: Get notification stats for a user
+      description: |
+        `userId` must equal the authenticated token subject.
       parameters:
         - name: userId
           in: query
@@ -138,7 +197,66 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/StatsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+x-websocket-auth:
+  endpoint: /ws/notifications?userId={userId}
+  protocol: bearer
+  description: |
+    The browser opens a WebSocket with the subprotocol list `["bearer", "<ID token>"]`.
+    The server validates the token before the upgrade, requires `userId` to equal `sub`,
+    and validates `Origin` against `CORS_ALLOWED_ORIGINS`. Missing/invalid/expired tokens
+    are rejected with HTTP 401; a mismatched `userId` or origin is rejected with HTTP 403.
+    The token is never placed in the query string. Local mode (`AUTH_MODE=disabled`) omits
+    the subprotocol and preserves the existing `userId` handshake.
+  query:
+    userId:
+      required: true
+      description: Must equal the token subject in staging/production.
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Identity Platform ID token. Issuer `https://securetoken.google.com/<project-id>`,
+        audience `<project-id>`, RS256 signature, non-empty `sub`. The `sub` is the owner
+        used for every notification operation.
+  responses:
+    Unauthorized:
+      description: Missing, malformed, expired, or invalid bearer token
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Authenticated, but `userId` does not match the token subject or the WebSocket origin is not allowed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RateLimited:
+      description: Rate limit exceeded; retry after the indicated number of seconds
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
   schemas:
     ScheduleRequest:
       type: object
@@ -147,6 +265,7 @@ components:
         userId:
           type: string
           minLength: 1
+          description: Must equal the authenticated token subject.
         title:
           type: string
           minLength: 1
@@ -229,3 +348,12 @@ components:
         deliveredAt:
           type: string
           format: date-time
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Stable, non-sensitive error message.
+      example:
+        error: unauthorized

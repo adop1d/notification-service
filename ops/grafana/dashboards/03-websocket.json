@@ -1,0 +1,11 @@
+{
+  "uid": "websocket",
+  "title": "Notifications — WebSocket",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "panels": [
+    {"type": "timeseries", "title": "Active connections", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}, "targets": [{"expr": "websocket_connections_active", "refId": "A"}]},
+    {"type": "timeseries", "title": "Event loop lag", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}, "targets": [{"expr": "event_loop_lag_seconds", "refId": "A"}]},
+    {"type": "text", "title": "Connection outcomes", "gridPos": {"h": 5, "w": 24, "x": 0, "y": 8}, "options": {"content": "Accepted/unauthorized/forbidden outcomes are trace attributes (`websocket.connection`) and JSON logs. Search Cloud Logging for `websocket_connection`; alerting threshold is in ops/runbooks/alerting.md."}}
+  ]
+}

@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notifications-config
+  namespace: notifications
+data:
+  APP_ENV: "staging"
+  AUTH_ISSUER: "https://securetoken.google.com/notifications-staging"
+  AUTH_AUDIENCE: "notifications-staging"
+  CORS_ALLOWED_ORIGINS: "https://app.staging.example.com"
+  PUBSUB_PROJECT_ID: "notifications-staging"
