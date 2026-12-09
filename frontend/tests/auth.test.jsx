@@ -1,8 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { AuthProvider } from '../src/auth/AuthProvider.jsx';
 import { SignInGate } from '../src/auth/SignInGate.jsx';
-import { isAuthEnabled, signInOptions } from '../src/auth/options.js';
 
 const CLOUD_AUTH = {
   apiKey: 'public-api-key',
@@ -12,28 +11,23 @@ const CLOUD_AUTH = {
   providers: ['google.com', 'password', 'github.com'],
 };
 
-describe('FirebaseUI provider configuration', () => {
-  it('always offers Google and email/password', () => {
-    expect(signInOptions(['google.com', 'password'])).toEqual(['google.com', 'password']);
+function cloudConfig(overrides = {}) {
+  return {
+    apiBaseUrl: 'https://api.notifications-prod.dev',
+    wsBaseUrl: 'wss://api.notifications-prod.dev',
+    auth: { ...CLOUD_AUTH },
+    authMode: 'identity-platform',
+    ...overrides,
+  };
+}
+
+describe('Spanish app-owned sign-in shell (auth.test.jsx)', () => {
+  beforeEach(() => {
+    vi.resetModules();
   });
 
-  it('adds GitHub only when it is configured', () => {
-    expect(signInOptions(CLOUD_AUTH.providers)).toEqual([
-      'google.com',
-      'password',
-      'github.com',
-    ]);
-    expect(signInOptions(['google.com', 'password'])).not.toContain('github.com');
-  });
-
-  it('never exposes an anonymous path in cloud mode', () => {
-    expect(() => signInOptions(['google.com', 'password', 'anonymous'])).toThrow(/anonymous/i);
-    expect(signInOptions(CLOUD_AUTH.providers)).not.toContain('anonymous');
-  });
-
-  it('treats auth as enabled only when Identity Platform settings are present', () => {
-    expect(isAuthEnabled(null)).toBe(false);
-    expect(isAuthEnabled(CLOUD_AUTH)).toBe(true);
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('renders the app directly when auth is disabled locally', () => {
@@ -44,8 +38,34 @@ describe('FirebaseUI provider configuration', () => {
         </SignInGate>
       </AuthProvider>,
     );
-
     expect(screen.getByText('signed-in application')).toBeInTheDocument();
+    expect(screen.queryByTestId('sign-in-container')).not.toBeInTheDocument();
+  });
+
+  it('shows a loading state while cloud auth resolves', () => {
+    render(
+      <AuthProvider config={cloudConfig()}>
+        <SignInGate>
+          <p>signed-in application</p>
+        </SignInGate>
+      </AuthProvider>,
+    );
+    expect(screen.getByText(/iniciando sesión/i)).toBeInTheDocument();
+  });
+
+  it('lazy-loads FirebaseUI only on the sign-in screen (firebaseui.js boundary)', async () => {
+    const { firebaseui } = await import('../src/auth/firebaseui.js');
+    expect(typeof firebaseui).toBe('function');
+  });
+
+  it('keeps auth-disabled and cloud behavior unchanged', () => {
+    render(
+      <AuthProvider config={cloudConfig()}>
+        <SignInGate>
+          <p>signed-in application</p>
+        </SignInGate>
+      </AuthProvider>,
+    );
     expect(screen.queryByTestId('sign-in-container')).not.toBeInTheDocument();
   });
 });

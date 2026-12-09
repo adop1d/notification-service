@@ -1,78 +1,48 @@
-const formatTime = (iso) => (iso ? new Date(iso).toLocaleString() : '—');
+import NotificationItem from './NotificationItem.jsx';
+import SkeletonList from './SkeletonList.jsx';
+import EmptyState from './EmptyState.jsx';
+import ErrorState from './ErrorState.jsx';
 
+/* Semantic activity ledger: hairline-separated items, title-first,
+   chronological. Loading, empty, filtered-empty, and error states replace
+   the list body only; the section heading and filter bar stay stable. */
 export default function NotificationList({
   notifications,
   loading,
   error,
   filtersActive,
   onRetry,
+  onClearFilters,
+  onSchedule,
   onCancel,
   rowStates = {},
+  highlightedIds = {},
 }) {
-  if (loading) {
-    return <p className="state">Loading notifications…</p>;
-  }
-  if (error) {
-    return (
-      <div className="state">
-        <p role="alert" className="error">{error}</p>
-        <button type="button" onClick={onRetry}>Retry</button>
-      </div>
-    );
-  }
+  if (loading) return <SkeletonList />;
+  if (error) return <ErrorState error={error} onRetry={onRetry} />;
+
   if (!notifications || notifications.length === 0) {
-    return (
-      <p className="state">
-        {filtersActive
-          ? 'No notifications match the current filters.'
-          : 'No notifications yet.'}
-      </p>
+    return filtersActive ? (
+      <EmptyState filtered onAction={onClearFilters} />
+    ) : (
+      <EmptyState onAction={onSchedule} />
     );
   }
 
   return (
-    <table className="notification-list">
-      <thead>
-        <tr>
-          <th>Status</th>
-          <th>Title</th>
-          <th>Attempts</th>
-          <th>Scheduled</th>
-          <th>Delivered</th>
-          <th>Workflow</th>
-          <th>Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        {notifications.map((notification) => {
-          const row = rowStates[notification.id] || {};
-          const cancellable =
-            notification.status === 'scheduled' || notification.status === 'sending';
-          return (
-            <tr key={notification.id}>
-              <td>
-                <span className={`status status-${notification.status}`}>
-                  {notification.status}
-                </span>
-              </td>
-              <td>{notification.title}</td>
-              <td>{notification.attempts}/{notification.maxAttempts}</td>
-              <td>{formatTime(notification.scheduledAt)}</td>
-              <td>{formatTime(notification.deliveredAt)}</td>
-              <td>{notification.temporalWorkflowId || '—'}</td>
-              <td>
-                {cancellable && (
-                  <button type="button" onClick={() => onCancel?.(notification)} disabled={row.busy}>
-                    Cancel
-                  </button>
-                )}
-                {row.error && <span role="alert" className="row-error">{row.error}</span>}
-                {row.notice && <span className="row-notice">{row.notice}</span>}
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <section className="notification-ledger" aria-label="Actividad">
+      <ul className="notification-ledger__list">
+        {notifications.map((notification) => (
+          <li key={notification.id} className="notification-ledger__item">
+            <NotificationItem
+              notification={notification}
+              rowState={rowStates[notification.id]}
+              highlighted={Boolean(highlightedIds[notification.id])}
+              onCancel={onCancel}
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

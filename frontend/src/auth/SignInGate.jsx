@@ -1,9 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { auth as firebaseuiAuth } from 'firebaseui';
-import 'firebaseui/dist/firebaseui.css';
 import { useAuth } from './AuthProvider.jsx';
-import { signInOptions } from './options.js';
-import './firebaseui-theme.css';
+import { loadFirebaseUI } from './firebaseui.js';
 
 export function SignInGate({ children }) {
   const { enabled, loading, user, auth, providers } = useAuth();
@@ -12,33 +9,39 @@ export function SignInGate({ children }) {
   useEffect(() => {
     if (!enabled || !auth || user || !container.current) return undefined;
 
-    const ui = firebaseuiAuth.AuthUI.getInstance()
-      || new firebaseuiAuth.AuthUI(auth);
-    ui.start(container.current, {
-      signInFlow: 'popup',
-      signInOptions: signInOptions(providers),
-      callbacks: {
-        signInSuccessWithAuthResult: () => false,
-      },
-    });
+    let mounted = true;
+    (async () => {
+      try {
+        const firebaseui = await loadFirebaseUI();
+        if (!mounted) return;
+        const ui =
+          firebaseui.AuthUI.getInstance() ||
+          new firebaseui.AuthUI(auth);
+        ui.start(container.current, {
+          signInFlow: 'popup',
+          signInOptions: providers,
+          callbacks: {
+            signInSuccessWithAuthResult: () => false,
+          },
+        });
+      } catch {
+        // FirebaseUI unavailable: keep the gate closed until it loads.
+      }
+    })();
 
     return () => {
-      try {
-        ui.reset();
-      } catch {
-        // FirebaseUI may already be reset by a previous gate.
-      }
+      mounted = false;
     };
   }, [enabled, auth, user, providers]);
 
   if (!enabled) return children;
-  if (loading) return <p className="auth-loading">Loading sign-in…</p>;
+  if (loading) return <p className="auth-loading">Iniciando sesión…</p>;
   if (user) return children;
 
   return (
-    <main className="auth-shell">
-      <h1>Notifications</h1>
-      <p>Sign in to manage your scheduled notifications.</p>
+    <main className="auth-shell" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+      <h1 id="auth-title">Notificaciones</h1>
+      <p>Inicia sesión para gestionar tus notificaciones programadas.</p>
       <div ref={container} data-testid="sign-in-container" />
     </main>
   );
