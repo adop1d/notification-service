@@ -26,7 +26,7 @@ class PersistDeliveryActivityTest {
         boolean persistCalled = false;
 
         public TestNotificationRepository() {
-            super("jdbc:postgresql://localhost:5432/notifications", "notifications", "notifications");
+            super(null);
         }
 
         @Override
@@ -73,12 +73,14 @@ class PersistDeliveryActivityTest {
         UUID notificationId = UUID.randomUUID();
         Instant failedAt = Instant.parse("2026-12-01T10:05:00Z");
 
-        activity.persistDelivery(notificationId.toString(), "failed", failedAt.toString(), "max attempts exhausted");
+        activity.persistDelivery(notificationId.toString(), "undelivered",
+            failedAt.toString(), "no live connection for 12 attempts");
 
         assertTrue(repo.persistCalled, "persistDelivery should be called on repository");
-        assertEquals("failed", repo.lastStatus, "Should persist failed status");
+        assertEquals("undelivered", repo.lastStatus, "Should persist undelivered status");
         assertEquals(failedAt, repo.lastDeliveredAt, "Should persist delivered_at timestamp");
-        assertEquals("max attempts exhausted", repo.lastErrorMessage, "Should persist error message");
+        assertEquals("no live connection for 12 attempts", repo.lastErrorMessage,
+            "Should persist error message");
     }
 
     @Test
@@ -117,17 +119,21 @@ class PersistDeliveryActivityTest {
         PersistDeliveryActivity activity = new PersistDeliveryActivity(repo);
 
         long failedBefore = metricValue("failed");
+        long undeliveredBefore = metricValue("undelivered");
         long cancelledBefore = metricValue("cancelled");
         long deliveredBefore = metricValue("delivered");
 
         activity.persistDelivery(UUID.randomUUID().toString(), "failed",
-            Instant.parse("2026-12-01T10:05:00Z").toString(), "max attempts exhausted");
+            Instant.parse("2026-12-01T10:05:00Z").toString(), "push failed");
+        activity.persistDelivery(UUID.randomUUID().toString(), "undelivered",
+            Instant.parse("2026-12-01T10:05:30Z").toString(), "no live connection");
         activity.persistDelivery(UUID.randomUUID().toString(), "cancelled",
             Instant.parse("2026-12-01T10:06:00Z").toString(), null);
         activity.persistDelivery(UUID.randomUUID().toString(), "delivered",
             Instant.parse("2026-12-01T10:07:00Z").toString(), null);
 
         assertEquals(failedBefore + 1, metricValue("failed"));
+        assertEquals(undeliveredBefore + 1, metricValue("undelivered"));
         assertEquals(cancelledBefore + 1, metricValue("cancelled"));
         assertEquals(deliveredBefore, metricValue("delivered"),
             "delivered is counted by the push activity, not here");

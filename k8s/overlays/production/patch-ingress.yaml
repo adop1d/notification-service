@@ -1,0 +1,10 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: notifications-api
+  namespace: notifications
+  annotations:
+    kubernetes.io/ingress.global-static-ip-name: notifications-production-api
+spec:
+  rules:
+    - host: api.production.example.com

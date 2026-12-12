@@ -1,0 +1,16 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  namespace: notifications
+spec:
+  template:
+    metadata:
+      annotations:
+        project-id: notifications-staging
+    spec:
+      containers:
+        - name: collector
+          env:
+            - name: SAMPLING_PERCENTAGE
+              value: "100"

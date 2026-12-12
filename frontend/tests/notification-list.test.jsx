@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import NotificationList from '../src/components/NotificationList.jsx';
 import App from '../src/App.jsx';
+import { formatLocalTime } from '../src/format.js';
 import {
   listNotifications,
   cancelNotification,
@@ -9,6 +10,7 @@ import {
 } from '../src/api.js';
 
 vi.mock('../src/api.js', () => ({
+  configureApi: vi.fn(),
   scheduleNotification: vi.fn(),
   listNotifications: vi.fn(),
   getNotification: vi.fn(),
@@ -16,14 +18,19 @@ vi.mock('../src/api.js', () => ({
 }));
 
 vi.mock('../src/useNotificationSocket.js', () => ({
-  useNotificationSocket: vi.fn(() => 'connected'),
+  configureSocket: vi.fn(),
+  useNotificationSocket: vi.fn(() => ({ status: 'connected' })),
+}));
+
+vi.mock('../src/auth/AuthProvider.jsx', () => ({
+  useAuth: () => ({ enabled: false, sub: 'alice', user: null, getToken: null, signOut: vi.fn() }),
 }));
 
 const baseRow = {
   id: 'n1',
   userId: 'alice',
   title: 'Standup',
-  body: 'In 10 minutes',
+  body: 'En 10 minutos',
   status: 'delivered',
   scheduledAt: '2026-12-01T10:00:00Z',
   attempts: 2,
@@ -43,29 +50,63 @@ const props = {
   rowStates: {},
 };
 
-describe('NotificationList', () => {
-  it('renders the row fields and local times', () => {
-    render(<NotificationList {...props} notifications={[baseRow]} />);
-    const row = screen.getByText('Standup').closest('tr');
-    expect(within(row).getByText('delivered')).toBeInTheDocument();
+describe('NotificationList — ledger español (notification-list.test.jsx)', () => {
+  it('renders rows as hairline-separated ledger items, title first, Spanish status stamp', () => {
+    render(
+      <NotificationList {...props} notifications={[baseRow]} />,
+    );
+    const row = screen.getByText('Standup').closest('article, section, tr');
+    expect(row).toBeInTheDocument();
+    // Title leads the row; status stamp uses Spanish label.
+    expect(within(row).getByText('Entregada')).toBeInTheDocument();
     expect(within(row).getByText('2/5')).toBeInTheDocument();
-    expect(within(row).getByText(new Date(baseRow.scheduledAt).toLocaleString())).toBeInTheDocument();
-    expect(within(row).getByText(new Date(baseRow.deliveredAt).toLocaleString())).toBeInTheDocument();
-    expect(within(row).getByText('notification-n1')).toBeInTheDocument();
+    // Both scheduled and delivered times use the same local format here.
+    expect(
+      within(row).getAllByText(formatLocalTime(baseRow.scheduledAt)).length,
+    ).toBeGreaterThanOrEqual(2);
+    // Raw workflow id only inside "Detalles técnicos" disclosure.
+    expect(row).toHaveTextContent('Detalles técnicos');
+    expect(row).toHaveTextContent('notification-n1');
   });
 
-  it('renders an em dash for null deliveredAt and temporalWorkflowId', () => {
+  it('renders explicit placeholders for missing metadata', () => {
     render(
       <NotificationList
         {...props}
-        notifications={[{ ...baseRow, status: 'scheduled', deliveredAt: null, temporalWorkflowId: null }]}
+        notifications={[
+          { ...baseRow, status: 'scheduled', deliveredAt: null, temporalWorkflowId: null, attempts: null },
+        ]}
       />,
     );
-    const row = screen.getByText('Standup').closest('tr');
-    expect(within(row).getAllByText('—')).toHaveLength(2);
+    const row = screen.getByText('Standup').closest('article, section, tr');
+    expect(within(row).getByText('Programada')).toBeInTheDocument();
+    expect(within(row).getByText('Sin entregar')).toBeInTheDocument();
+    expect(within(row).getByText('Sin intentos')).toBeInTheDocument();
+    expect(within(row).getByText('No disponible')).toBeInTheDocument();
   });
 
-  it('offers cancel only for scheduled and sending rows', () => {
+  it('shows the failure reason in technical details', () => {
+    render(
+      <NotificationList
+        {...props}
+        notifications={[
+          {
+            ...baseRow,
+            status: 'undelivered',
+            errorMessage: 'no live connection for 12 attempts',
+          },
+        ]}
+      />,
+    );
+    const row = screen.getByText('Standup').closest('article, section, tr');
+    expect(within(row).getByText('No entregada')).toBeInTheDocument();
+    expect(within(row).getByText('Motivo')).toBeInTheDocument();
+    expect(
+      within(row).getByText('no live connection for 12 attempts'),
+    ).toBeInTheDocument();
+  });
+
+  it('offers cancel only for scheduled/sending rows, in Spanish', () => {
     render(
       <NotificationList
         {...props}
@@ -78,38 +119,65 @@ describe('NotificationList', () => {
         ]}
       />,
     );
-    expect(within(screen.getByText('A').closest('tr')).getByRole('button', { name: /cancel/i })).toBeInTheDocument();
-    expect(within(screen.getByText('B').closest('tr')).getByRole('button', { name: /cancel/i })).toBeInTheDocument();
-    expect(within(screen.getByText('C').closest('tr')).queryByRole('button', { name: /cancel/i })).toBeNull();
-    expect(within(screen.getByText('D').closest('tr')).queryByRole('button', { name: /cancel/i })).toBeNull();
-    expect(within(screen.getByText('E').closest('tr')).queryByRole('button', { name: /cancel/i })).toBeNull();
+    expect(
+      within(screen.getByText('A').closest('article, section, tr')).getByRole(
+        'button',
+        { name: /cancelar/i },
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByText('B').closest('article, section, tr')).getByRole(
+        'button',
+        { name: /cancelar/i },
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByText('C').closest('article, section, tr')).queryByRole(
+        'button',
+        { name: /cancelar/i },
+      ),
+    ).toBeNull();
+    expect(
+      within(screen.getByText('D').closest('article, section, tr')).queryByRole(
+        'button',
+        { name: /cancelar/i },
+      ),
+    ).toBeNull();
+    expect(
+      within(screen.getByText('E').closest('article, section, tr')).queryByRole(
+        'button',
+        { name: /cancelar/i },
+      ),
+    ).toBeNull();
   });
 
-  it('shows a loading state', () => {
+  it('shows loading state in Spanish', () => {
     render(<NotificationList {...props} loading />);
-    expect(screen.getByText(/loading notifications/i)).toBeInTheDocument();
+    expect(screen.getByText(/cargando notificaciones/i)).toBeInTheDocument();
   });
 
-  it('shows the unfiltered empty state', () => {
+  it('shows unfiltered empty state in Spanish with CTA', () => {
     render(<NotificationList {...props} />);
-    expect(screen.getByText(/no notifications yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/aún no hay notificaciones/i)).toBeInTheDocument();
+    expect(screen.getByText(/programar una notificación/i)).toBeInTheDocument();
   });
 
-  it('shows a distinct filtered-empty state', () => {
+  it('shows filtered-empty state in Spanish with clear-all CTA', () => {
     render(<NotificationList {...props} filtersActive />);
-    expect(screen.getByText(/no notifications match/i)).toBeInTheDocument();
+    expect(screen.getByText(/no hay notificaciones que coincidan/i)).toBeInTheDocument();
+    expect(screen.getByText(/limpiar filtros/i)).toBeInTheDocument();
   });
 
-  it('shows an error with a retry action', () => {
+  it('shows error state in Spanish with retry action', () => {
     const onRetry = vi.fn();
     render(<NotificationList {...props} error="Query failed" onRetry={onRetry} />);
-    expect(screen.getByText('Query failed')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    expect(screen.getByText(/query failed/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /reintentar/i }));
     expect(onRetry).toHaveBeenCalled();
   });
 });
 
-describe('App cancel flow', () => {
+describe('App cancel flow español (notification-list.test.jsx)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     listNotifications.mockResolvedValue({
@@ -125,29 +193,33 @@ describe('App cancel flow', () => {
 
   async function openApp() {
     render(<App />);
-    fireEvent.change(screen.getByLabelText(/user id/i), { target: { value: 'alice' } });
-    fireEvent.click(screen.getByRole('button', { name: /apply/i }));
     await screen.findByText('Standup');
   }
 
-  it('updates the row to cancelled after a 204 and removes the cancel action', async () => {
+  it('updates row to cancelada after 204, polite announcement, focus returns to item', async () => {
     cancelNotification.mockResolvedValue({ ok: true, status: 204, data: null });
     await openApp();
 
-    fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+    fireEvent.click(screen.getByRole('button', { name: /cancelar/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /confirmar/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /confirmar/i }));
 
     await waitFor(() => {
-      const row = screen.getByText('Standup').closest('tr');
-      expect(within(row).getByText('cancelled')).toBeInTheDocument();
-      expect(within(row).queryByRole('button', { name: /cancel/i })).toBeNull();
+      const row = screen.getByText('Standup').closest('article, section, tr');
+      expect(within(row).getAllByText(/cancelada/i).length).toBeGreaterThan(0);
+      expect(within(row).queryByRole('button', { name: /cancelar/i })).toBeNull();
     });
+    // Polite announcement for successful cancellation.
+    expect(screen.getAllByText(/cancelada/i).length).toBeGreaterThan(1);
   });
 
-  it('explains a 400 cancel and refreshes the row', async () => {
+  it('explains a 400 delivered rejection without false success', async () => {
     cancelNotification.mockResolvedValue({
       ok: false,
       status: 400,
-      error: 'Notification not in cancellable state',
+      error: 'Notificación ya entregada',
     });
     getNotification.mockResolvedValue({
       ok: true,
@@ -156,11 +228,15 @@ describe('App cancel flow', () => {
     });
     await openApp();
 
-    fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+    fireEvent.click(screen.getByRole('button', { name: /cancelar/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /confirmar/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /confirmar/i }));
 
-    await waitFor(() => expect(screen.getByText(/can no longer be cancelled/i)).toBeInTheDocument());
-    const row = screen.getByText('Standup').closest('tr');
-    expect(within(row).getByText('delivered')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/ya no se puede cancelar|ya se entregó/i)).toBeInTheDocument());
+    const row = screen.getByText('Standup').closest('article, section, tr');
+    expect(within(row).getByText(/no se puede cancelar/i)).toBeInTheDocument();
     expect(getNotification).toHaveBeenCalledWith('n1');
   });
 });

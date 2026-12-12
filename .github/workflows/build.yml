@@ -1,0 +1,77 @@
+name: Build and sign images
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: build-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  REGION: ${{ vars.GCP_REGION }}
+  REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/notifications
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      - name: Build and push backend
+        run: |
+          docker buildx build \
+            --push \
+            --provenance=true \
+            --sbom=true \
+            --tag "$REGISTRY/backend:$GITHUB_SHA" \
+            --metadata-file backend-metadata.json \
+            backend
+      - name: Build and push frontend
+        run: |
+          docker buildx build \
+            --push \
+            --provenance=true \
+            --sbom=true \
+            --tag "$REGISTRY/frontend:$GITHUB_SHA" \
+            --metadata-file frontend-metadata.json \
+            frontend
+
+      - name: Sign images by digest
+        run: |
+          BACKEND_DIGEST=$(jq -r '."containerimage.digest"' backend-metadata.json)
+          FRONTEND_DIGEST=$(jq -r '."containerimage.digest"' frontend-metadata.json)
+          cosign sign --yes "$REGISTRY/backend@$BACKEND_DIGEST"
+          cosign sign --yes "$REGISTRY/frontend@$FRONTEND_DIGEST"
+
+      - name: Record immutable image references
+        run: |
+          BACKEND_DIGEST=$(jq -r '."containerimage.digest"' backend-metadata.json)
+          FRONTEND_DIGEST=$(jq -r '."containerimage.digest"' frontend-metadata.json)
+          jq -n \
+            --arg backend "$REGISTRY/backend@$BACKEND_DIGEST" \
+            --arg frontend "$REGISTRY/frontend@$FRONTEND_DIGEST" \
+            --arg sha "$GITHUB_SHA" \
+            '{sha: $sha, backend: $backend, frontend: $frontend}' \
+            > image-digests.json
+          cat image-digests.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image-digests
+          path: image-digests.json
+          retention-days: 30

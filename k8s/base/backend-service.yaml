@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: notifications-backend
+  namespace: notifications
+  labels:
+    app: backend
+  annotations:
+    cloud.google.com/backend-config: '{"default":"notifications-backendconfig"}'
+    cloud.google.com/neg: '{"ingress": true}'
+spec:
+  type: ClusterIP
+  selector:
+    app: backend
+    role: api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

@@ -1,0 +1,8 @@
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: notifications-api-cert
+  namespace: notifications
+spec:
+  domains:
+    - api.<ENV>.<BASE_DOMAIN>

@@ -1,111 +1,86 @@
 package com.notifications.temporal.activities;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.notifications.concurrency.NotificationLockRegistry;
+import com.notifications.delivery.DeliveryBus;
+import com.notifications.delivery.DeliveryEvent;
 import com.notifications.observability.MetricsRegistry;
 import com.notifications.observability.StructuredLogger;
 import com.notifications.persistence.NotificationRepository;
 
-import io.vertx.core.Future;
-
 import java.time.Duration;
 import java.time.Instant;
+
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Pushes a notification to a connected WebSocket client session and marks the
- * row delivered under the per-notification lock. The lock makes cancel and the
- * push write mutually exclusive: cancel wins before the write, delivered wins
- * after it.
+ * Publishes the minimal delivery event and waits for the WebSocket consumer to
+ * decide the row. The consumer owns the frame write and the delivered
+ * transition; this activity only polls the terminal state.
  */
 public class PushWebSocketActivity implements PushWebSocketActivityIntf {
 
-    private final PushCallback push;
+    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration DEFAULT_POLL = Duration.ofMillis(100);
+
+    private final DeliveryBus bus;
     private final NotificationRepository repository;
-    private final NotificationLockRegistry locks;
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final Duration timeout;
+    private final Duration pollInterval;
     private final StructuredLogger log = new StructuredLogger("notification-push");
 
-    @FunctionalInterface
-    public interface PushCallback {
-        Future<Boolean> push(String userId, String message);
+    public PushWebSocketActivity(DeliveryBus bus, NotificationRepository repository) {
+        this(bus, repository, DEFAULT_TIMEOUT, DEFAULT_POLL);
     }
 
-    public PushWebSocketActivity(PushCallback push) {
-        this(push, null, null);
-    }
-
-    public PushWebSocketActivity(PushCallback push, NotificationRepository repository,
-                                 NotificationLockRegistry locks) {
-        this.push = push;
+    public PushWebSocketActivity(DeliveryBus bus, NotificationRepository repository,
+                                 Duration timeout, Duration pollInterval) {
+        this.bus = bus;
         this.repository = repository;
-        this.locks = locks;
+        this.timeout = timeout;
+        this.pollInterval = pollInterval;
     }
 
     @Override
     public boolean pushNotification(String notificationId, String userId, String title,
                                     String body, String scheduledAt, String deliveredAt) {
         UUID id = UUID.fromString(notificationId);
-        ReentrantLock lock = locks != null ? locks.lock(id) : null;
         try {
-            if (repository != null) {
+            Optional<NotificationRepository.NotificationRow> initial =
+                await(repository.findById(id));
+            if (initial.isEmpty() || !"sending".equals(initial.get().status())) {
+                return false;
+            }
+
+            await(bus.publish(new DeliveryEvent(id, initial.get().attempts())));
+
+            long deadline = System.nanoTime() + timeout.toNanos();
+            while (System.nanoTime() < deadline) {
                 Optional<NotificationRepository.NotificationRow> row =
-                    repository.findById(id).toCompletionStage().toCompletableFuture().join();
-                if (row.isEmpty() || !"sending".equals(row.get().status())) {
+                    await(repository.findById(id));
+                if (row.isEmpty()) {
                     return false;
                 }
+                String status = row.get().status();
+                if ("delivered".equals(status)) {
+                    log.info("delivered", "notificationId", notificationId);
+                    return true;
+                }
+                if ("cancelled".equals(status) || "failed".equals(status)) {
+                    return false;
+                }
+                Thread.sleep(pollInterval.toMillis());
             }
-            if (push == null) {
-                log.warn("push_skipped_no_callback", "notificationId", notificationId,
-                    "userId", userId);
-                return false;
-            }
-            String payload = payload(notificationId, userId, title, body, scheduledAt, deliveredAt);
-            boolean written = push.push(userId, payload)
-                .toCompletionStage().toCompletableFuture().join();
-            if (!written) {
-                return false;
-            }
-            if (repository != null) {
-                repository.persistDelivery(id, "delivered", Instant.now(), null)
-                    .toCompletionStage().toCompletableFuture().join();
-                MetricsRegistry.instance().incrementNotifications("delivered");
-                recordDeliveryLatency(scheduledAt, deliveredAt);
-            }
-            log.info("delivered", "notificationId", notificationId, "userId", userId);
-            return true;
-        } catch (Exception e) {
-            log.error("push_failed", e, "notificationId", notificationId, "userId", userId);
             return false;
-        } finally {
-            if (lock != null) {
-                locks.unlock(id);
-            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception e) {
+            log.error("push_failed", e, "notificationId", notificationId);
+            return false;
         }
     }
 
-    private void recordDeliveryLatency(String scheduledAt, String deliveredAt) {
-        try {
-            long millis = Duration.between(
-                Instant.parse(scheduledAt), Instant.parse(deliveredAt)).toMillis();
-            MetricsRegistry.instance().recordDeliveryLatencyMillis(millis);
-        } catch (RuntimeException ignored) {
-            // Missing or malformed timestamps must never fail a successful delivery.
-        }
-    }
-
-    private String payload(String notificationId, String userId, String title, String body,
-                           String scheduledAt, String deliveredAt) throws Exception {
-        ObjectNode n = mapper.createObjectNode();
-        n.put("id", notificationId);
-        n.put("userId", userId);
-        n.put("title", title);
-        n.put("body", body);
-        n.put("scheduledAt", scheduledAt);
-        n.put("deliveredAt", deliveredAt);
-        return mapper.writeValueAsString(n);
+    private static <T> T await(io.vertx.core.Future<T> future) {
+        return future.toCompletionStage().toCompletableFuture().join();
     }
 }

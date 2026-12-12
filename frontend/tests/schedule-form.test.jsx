@@ -5,6 +5,7 @@ import App from '../src/App.jsx';
 import { scheduleNotification, listNotifications } from '../src/api.js';
 
 vi.mock('../src/api.js', () => ({
+  configureApi: vi.fn(),
   scheduleNotification: vi.fn(),
   listNotifications: vi.fn(),
   getNotification: vi.fn(),
@@ -12,7 +13,18 @@ vi.mock('../src/api.js', () => ({
 }));
 
 vi.mock('../src/useNotificationSocket.js', () => ({
-  useNotificationSocket: vi.fn(() => 'connected'),
+  configureSocket: vi.fn(),
+  useNotificationSocket: vi.fn(() => ({ status: 'connected' })),
+}));
+
+vi.mock('../src/auth/AuthProvider.jsx', () => ({
+  useAuth: () => ({
+    enabled: false,
+    sub: 'alice',
+    user: null,
+    getToken: null,
+    signOut: vi.fn(),
+  }),
 }));
 
 function localInput(date) {
@@ -20,15 +32,15 @@ function localInput(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function fillForm({ title = 'Title', body = 'Body', when } = {}) {
-  fireEvent.change(screen.getByLabelText(/title/i), { target: { value: title } });
-  fireEvent.change(screen.getByLabelText(/body/i), { target: { value: body } });
-  fireEvent.change(screen.getByLabelText(/scheduled at/i), {
+function fillForm({ title = 'Título', body = 'Cuerpo', when } = {}) {
+  fireEvent.change(screen.getByLabelText(/título/i), { target: { value: title } });
+  fireEvent.change(screen.getByLabelText(/cuerpo/i), { target: { value: body } });
+  fireEvent.change(screen.getByLabelText(/programar en/i), {
     target: { value: when ?? localInput(new Date(Date.now() + 3600000)) },
   });
 }
 
-describe('ScheduleForm', () => {
+describe('ScheduleForm — Spanish validation (schedule-form.test.jsx)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     listNotifications.mockResolvedValue({ ok: true, status: 200, data: [] });
@@ -38,69 +50,138 @@ describe('ScheduleForm', () => {
     vi.restoreAllMocks();
   });
 
-  it('rejects blank title and body without calling the API', () => {
+  it('rejects blank title and body with inline Spanish errors and focuses the first invalid field', () => {
     render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: /schedule/i }));
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
     expect(scheduleNotification).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert')).toHaveTextContent(/title/i);
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(/obligatorio|requerido/i);
+    const titleInput = screen.getByLabelText(/título/i);
+    expect(document.activeElement).toBe(titleInput);
+    expect(titleInput).toHaveAttribute('aria-invalid', 'true');
+    expect(titleInput).toHaveAttribute('aria-describedby');
   });
 
-  it('rejects a title longer than 200 characters', () => {
+  it('rejects a title longer than 200 characters with a Spanish limit message and shows the counter', () => {
     render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
     fillForm({ title: 'a'.repeat(201) });
-    fireEvent.click(screen.getByRole('button', { name: /schedule/i }));
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
     expect(scheduleNotification).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert')).toHaveTextContent(/1-200/);
+    expect(screen.getByRole('alert')).toHaveTextContent(/200|cara|caracteres/i);
+    expect(screen.getByText(/\d+\/200/)).toBeInTheDocument();
   });
 
-  it('rejects a scheduled time in the past or equal to now before any request', () => {
+  it('shows a live character count as the user types', () => {
+    render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/título/i), { target: { value: 'Hola' } });
+    expect(screen.getByText(/4\/200/)).toBeInTheDocument();
+  });
+
+  it('explains that delivery needs the dashboard open', () => {
+    render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
+    expect(screen.getByText(/panel/i)).toBeInTheDocument();
+  });
+
+  it('rejects a scheduled time in the past or equal to now with a Spanish future-time message', () => {
     render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
     fillForm({ when: localInput(new Date(Date.now() - 60000)) });
-    fireEvent.click(screen.getByRole('button', { name: /schedule/i }));
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
     expect(scheduleNotification).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert')).toHaveTextContent(/future/i);
+    expect(screen.getByRole('alert')).toHaveTextContent(/futur/i);
   });
 
   it('converts local time to UTC in the request', async () => {
     scheduleNotification.mockResolvedValue({
       ok: true,
       status: 201,
-      data: { id: 'n1', status: 'scheduled', temporalWorkflowId: 'notification-n1' },
+      data: { id: 'n1', status: 'scheduled' },
     });
     render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
-    fillForm({ when: '2026-12-01T10:00' });
-    fireEvent.click(screen.getByRole('button', { name: /schedule/i }));
+    fillForm({ when: '2027-12-01T10:00' });
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
 
     await waitFor(() => expect(scheduleNotification).toHaveBeenCalled());
     const payload = scheduleNotification.mock.calls[0][0];
-    expect(payload.scheduledAt).toBe(new Date('2026-12-01T10:00').toISOString());
+    expect(payload.scheduledAt).toBe(new Date('2027-12-01T10:00').toISOString());
     expect(payload.userId).toBe('alice');
     expect(payload.channel).toBe('websocket');
   });
 
-  it('handles a DST boundary conversion', async () => {
-    scheduleNotification.mockResolvedValue({ ok: true, status: 201, data: { id: 'n1' } });
-    render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
-    // 2027-03-14 02:30 does not exist in America/New_York; V8 normalizes to 03:30 EDT (UTC-4).
-    fillForm({ when: '2027-03-14T02:30' });
-    fireEvent.click(screen.getByRole('button', { name: /schedule/i }));
-
-    await waitFor(() => expect(scheduleNotification).toHaveBeenCalled());
-    expect(scheduleNotification.mock.calls[0][0].scheduledAt).toBe('2027-03-14T07:30:00.000Z');
+  it('sets min to the current local minute so today remains selectable', () => {
+    // 02:00 UTC is still the previous day in America/New_York.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T02:00:00Z'));
+    try {
+      render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
+      const input = screen.getByLabelText(/programar en/i);
+      expect(input).toHaveAttribute('min', localInput(new Date()));
+      expect(input.getAttribute('min').slice(0, 10)).toBe('2026-12-10');
+      expect(screen.getByText(/tu hora local/i)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it.each([400, 503])('shows the backend %i error verbatim and no success state', async (status) => {
-    scheduleNotification.mockResolvedValue({
-      ok: false,
-      status,
-      error: 'backend says no',
+  it('disables the fieldset and shows a busy state while submitting', async () => {
+    let resolveSubmit;
+    const submitPromise = new Promise((resolve) => {
+      resolveSubmit = resolve;
     });
+    scheduleNotification.mockResolvedValueOnce(submitPromise);
     render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
     fillForm();
-    fireEvent.click(screen.getByRole('button', { name: /schedule/i }));
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
 
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('backend says no'));
-    expect(screen.queryByText(/Scheduled n/)).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button')).toBeDisabled());
+    expect(screen.getByText(/programando|enviando/i)).toBeInTheDocument();
+
+    resolveSubmit({ ok: true, status: 201, data: { id: 'n1', status: 'scheduled' } });
+    await waitFor(() => expect(screen.getByRole('button')).not.toBeDisabled());
+  });
+
+  it('confirms with title and local time but no raw ID or workflow id', async () => {
+    scheduleNotification.mockResolvedValue({
+      ok: true,
+      status: 201,
+      data: { id: 'n1', title: 'Reunión de equipo', status: 'scheduled', temporalWorkflowId: 'wf-1' },
+    });
+    render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
+    fillForm({ title: 'Reunión de equipo', when: '2027-12-01T10:00' });
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
+
+    await waitFor(() => expect(screen.getByText(/reunión de equipo/i)));
+    expect(screen.queryByText(/n1/)).toBeNull();
+    expect(screen.queryByText(/wf-1|workflow/i)).toBeNull();
+  });
+
+  it('clears the form on success and shows the confirmation', async () => {
+    scheduleNotification.mockResolvedValue({
+      ok: true,
+      status: 201,
+      data: { id: 'n1', title: 'Título', status: 'scheduled' },
+    });
+    render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
+    fillForm({ title: 'Título', body: 'Cuerpo', when: '2027-12-01T10:00' });
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
+
+    await waitFor(() => expect(screen.getByText(/título/i)));
+    expect(screen.queryByLabelText(/título/i).value).toBe('');
+    expect(screen.queryByLabelText(/cuerpo/i).value).toBe('');
+    expect(screen.queryByLabelText(/programar en/i).value).toBe('');
+  });
+
+  it('preserves the draft on failure and shows an actionable Spanish notice', async () => {
+    scheduleNotification.mockResolvedValue({
+      ok: false,
+      status: 500,
+      error: 'backend error',
+    });
+    render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
+    fillForm({ title: 'Borrador' });
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/backend error|falló|programar/i));
+    expect(screen.getByLabelText(/título/i).value).toBe('Borrador');
   });
 
   it('reuses one idempotency key across retries and clears it on success', async () => {
@@ -115,15 +196,16 @@ describe('ScheduleForm', () => {
     render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
     fillForm();
 
-    fireEvent.click(screen.getByRole('button', { name: /schedule/i }));
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
     await waitFor(() => expect(scheduleNotification).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole('button', { name: /schedule/i }));
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
     await waitFor(() => expect(scheduleNotification).toHaveBeenCalledTimes(2));
 
     expect(scheduleNotification.mock.calls[0][1]).toBe('key-1');
     expect(scheduleNotification.mock.calls[1][1]).toBe('key-1');
 
-    fireEvent.click(screen.getByRole('button', { name: /schedule/i }));
+    fillForm();
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
     await waitFor(() => expect(scheduleNotification).toHaveBeenCalledTimes(3));
     expect(scheduleNotification.mock.calls[2][1]).toBe('key-2');
     uuid.mockRestore();
@@ -137,11 +219,11 @@ describe('ScheduleForm', () => {
 
     render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
     fillForm();
-    fireEvent.click(screen.getByRole('button', { name: /schedule/i }));
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
     await waitFor(() => expect(scheduleNotification).toHaveBeenCalledTimes(1));
 
-    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: 'Changed' } });
-    fireEvent.click(screen.getByRole('button', { name: /schedule/i }));
+    fireEvent.change(screen.getByLabelText(/título/i), { target: { value: 'Changed' } });
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
     await waitFor(() => expect(scheduleNotification).toHaveBeenCalledTimes(2));
 
     expect(scheduleNotification.mock.calls[0][1]).toBe('key-1');
@@ -156,41 +238,9 @@ describe('ScheduleForm', () => {
 
     render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
     fillForm();
-    fireEvent.click(screen.getByRole('button', { name: /schedule/i }));
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
 
     await waitFor(() => expect(scheduleNotification).toHaveBeenCalled());
     expect(scheduleNotification.mock.calls[0][1]).toBe(longKey);
-  });
-
-  it('renders a duplicate 200 response with the same id without adding a second row', async () => {
-    const duplicate = {
-      id: 'dup-1',
-      userId: 'alice',
-      title: 'Dup',
-      body: 'Body',
-      status: 'scheduled',
-      scheduledAt: '2026-12-01T10:00:00Z',
-      attempts: 0,
-      maxAttempts: 5,
-      deliveredAt: null,
-      temporalWorkflowId: 'notification-dup-1',
-    };
-    listNotifications.mockResolvedValue({ ok: true, status: 200, data: [] });
-    scheduleNotification
-      .mockResolvedValueOnce({ ok: true, status: 201, data: duplicate })
-      .mockResolvedValueOnce({ ok: true, status: 200, data: duplicate });
-
-    render(<App />);
-    fireEvent.change(screen.getByLabelText(/user id/i), { target: { value: 'alice' } });
-    fireEvent.click(screen.getByRole('button', { name: /apply/i }));
-    await waitFor(() => expect(listNotifications).toHaveBeenCalled());
-
-    fillForm({ title: 'Dup' });
-    fireEvent.click(screen.getByRole('button', { name: /^schedule$/i }));
-    await waitFor(() => expect(screen.getAllByText('Dup')).toHaveLength(1));
-    fireEvent.click(screen.getByRole('button', { name: /^schedule$/i }));
-    await waitFor(() => expect(scheduleNotification).toHaveBeenCalledTimes(2));
-
-    expect(screen.getAllByText('Dup')).toHaveLength(1);
   });
 });

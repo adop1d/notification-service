@@ -1,0 +1,121 @@
+name: Scheduled security
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Dependency and filesystem scan
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # 0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+          format: json
+          output: trivy-fs.json
+
+      - name: Build images for scanning
+        run: |
+          docker build -t notifications-backend:scan backend
+          docker build -t notifications-frontend:scan frontend
+
+      - name: Image scan
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # 0.28.0
+        with:
+          scan-type: image
+          image-ref: notifications-backend:scan
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+          format: json
+          output: trivy-backend.json
+
+      - name: Frontend image scan
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # 0.28.0
+        with:
+          scan-type: image
+          image-ref: notifications-frontend:scan
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+          format: json
+          output: trivy-frontend.json
+
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Detect infrastructure drift
+        id: drift
+        env:
+          TF_VARS: ${{ secrets.GCP_STAGING_TFVARS }}
+        run: |
+          cd infra/envs/staging
+          printf '%s' "$TF_VARS" > ci.tfvars
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.GCP_STATE_BUCKET }}"
+          set +e
+          terraform plan -input=false -detailed-exitcode \
+            -var-file=ci.tfvars -var="frontend_image=placeholder" > plan.txt
+          code=$?
+          set -e
+          cat plan.txt
+          echo "exitcode=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Policy checks
+        run: |
+          docker run --rm -v "$PWD":/workspace -w /workspace \
+            openpolicyagent/conftest:latest verify --policy infra/policies
+          mapfile -t manifests < <(find k8s -name '*.yaml' -print)
+          docker run --rm -v "$PWD":/workspace -w /workspace \
+            ghcr.io/yannh/kubeconform:latest -strict -ignore-missing-schemas -summary \
+            "${manifests[@]}"
+
+      - name: Open dated remediation issue
+        if: always()
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          DRIFT_EXIT: ${{ steps.drift.outputs.exitcode }}
+        with:
+          script: |
+            const fs = require('fs');
+            const findings = [];
+            for (const file of ['trivy-fs.json', 'trivy-backend.json', 'trivy-frontend.json']) {
+              if (!fs.existsSync(file)) continue;
+              const report = JSON.parse(fs.readFileSync(file, 'utf8'));
+              for (const result of report.Results || []) {
+                for (const vuln of result.Vulnerabilities || []) {
+                  findings.push(`${file}: ${vuln.VulnerabilityID} ${vuln.PkgName} ${vuln.InstalledVersion}`);
+                }
+              }
+            }
+            if (process.env.DRIFT_EXIT === '2') findings.push('Terraform plan reports drift');
+            if (!findings.length) return;
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `Security scan ${new Date().toISOString().slice(0, 10)}: ${findings.length} finding(s)`,
+              body: [
+                'Scheduled security scan found issues. Fix critical within 7 days, high within 30 (see ops/runbooks/vulnerability-patch.md).',
+                '',
+                '```',
+                ...findings.slice(0, 100),
+                '```'
+              ].join('\n')
+            });

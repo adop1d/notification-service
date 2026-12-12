@@ -1,0 +1,10 @@
+project_id               = "notifications-production"
+region                   = "us-east1"
+base_domain              = "example.com"
+dns_zone_name            = "example-com"
+billing_account          = "000000-000000-000000"
+deployer_service_account = "github-deployer@notifications-production.iam.gserviceaccount.com"
+frontend_image           = "us-east1-docker.pkg.dev/notifications-production/notifications/frontend@sha256:REPLACE"
+master_authorized_cidrs  = { operator = "203.0.113.10/32" }
+notification_channels    = []
+monthly_budget_usd       = 500

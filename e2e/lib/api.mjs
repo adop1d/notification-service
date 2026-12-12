@@ -1,8 +1,18 @@
-const BASE_URL = (process.env.BASE_URL || 'http://localhost:8080').replace(/\/$/, '');
+let baseUrl = (process.env.BASE_URL || 'http://localhost:8080').replace(/\/$/, '');
+let token = process.env.E2E_TOKEN || '';
+
+/** Point the client at another environment; used by staging/production E2E. */
+export function configure({ baseUrl: url, token: value } = {}) {
+  if (url) baseUrl = url.replace(/\/$/, '');
+  if (value !== undefined) token = value;
+}
 
 async function request(path, options = {}) {
-  const response = await fetch(`${BASE_URL}${path}`, {
+  const headers = { ...(options.headers || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(`${baseUrl}${path}`, {
     ...options,
+    headers,
     signal: AbortSignal.timeout(30000),
   });
   const text = await response.text();
@@ -38,8 +48,11 @@ export function cancel(id) {
 }
 
 export async function health() {
-  const response = await fetch(`${BASE_URL}/health`, { signal: AbortSignal.timeout(5000) });
+  const response = await fetch(`${baseUrl}/health`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    signal: AbortSignal.timeout(5000),
+  });
   return response.status;
 }
 
-export { BASE_URL };
+export { baseUrl as BASE_URL };

@@ -86,6 +86,7 @@ public class NotificationDeliveryWorkflowImpl implements NotificationDeliveryWor
         }
 
         int maxAttempts = Math.max(1, input.maxAttempts());
+        boolean everConnected = false;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             if (cancelled) {
                 persistActivity.persistDelivery(input.notificationId(), "cancelled",
@@ -97,6 +98,7 @@ public class NotificationDeliveryWorkflowImpl implements NotificationDeliveryWor
             persistActivity.markSending(input.notificationId());
 
             boolean connected = checkActivity.checkConnection(input.userId());
+            everConnected = everConnected || connected;
             if (connected) {
                 boolean pushed = pushActivity.pushNotification(
                     input.notificationId(), input.userId(), input.title(), input.body(),
@@ -121,9 +123,15 @@ public class NotificationDeliveryWorkflowImpl implements NotificationDeliveryWor
             }
         }
 
-        // Exhausted all attempts without a successful push.
-        persistActivity.persistDelivery(input.notificationId(), "failed",
-            Instant.now().toString(), "max attempts exhausted");
+        // Exhausted all attempts without a successful push. Separate "nobody was
+        // connected" from a real push failure so the UI can explain the outcome.
+        if (everConnected) {
+            persistActivity.persistDelivery(input.notificationId(), "failed",
+                Instant.now().toString(), "push failed after " + maxAttempts + " attempts");
+        } else {
+            persistActivity.persistDelivery(input.notificationId(), "undelivered",
+                Instant.now().toString(), "no live connection for " + maxAttempts + " attempts");
+        }
     }
 
     @Override

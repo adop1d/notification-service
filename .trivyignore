@@ -1,0 +1,2 @@
+# Trivy ignores require an approved exception in ops/security/exceptions.md.
+# Format: one CVE ID per line. Never ignore unpinned/unfixed findings silently.

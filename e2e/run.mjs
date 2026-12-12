@@ -2,21 +2,43 @@
 import { randomUUID } from 'node:crypto';
 import { assert, assertEqual, log, runScenario } from './lib/assert.mjs';
 import * as api from './lib/api.mjs';
-import { WsClient } from './lib/ws.mjs';
+import { WsClient, configure as configureWs } from './lib/ws.mjs';
 import * as docker from './lib/docker.mjs';
+import { testUserToken } from './lib/auth.mjs';
 
-const BASE_URL = (process.env.BASE_URL || 'http://localhost:8080').replace(/\/$/, '');
+function argValue(name) {
+  const index = process.argv.indexOf(name);
+  return index >= 0 ? process.argv[index + 1] : null;
+}
+
+const CLI_BASE_URL = argValue('--base-url');
+const CLI_TOKEN = argValue('--token');
+const BASE_URL = (CLI_BASE_URL || process.env.BASE_URL || 'http://localhost:8080').replace(/\/$/, '');
+const TOKEN = CLI_TOKEN || (await testUserToken()) || '';
+const REMOTE = Boolean(CLI_BASE_URL) || process.env.E2E_REMOTE === '1';
 const TIMEOUT_MS = Number(process.env.E2E_TIMEOUT_MS || 20000);
 const BREAK_DELIVERY = process.argv.includes('--break-delivery');
 
+api.configure({ baseUrl: BASE_URL, token: TOKEN });
+configureWs({ baseUrl: BASE_URL, token: TOKEN });
+
 const runId = `${Date.now()}-${randomUUID().slice(0, 8)}`;
 const userPrefix = `e2e-${runId}`;
+const REMOTE_SUBJECT = (() => {
+  if (!TOKEN) return null;
+  try {
+    return JSON.parse(Buffer.from(TOKEN.split('.')[1], 'base64url')).sub || null;
+  } catch {
+    return null;
+  }
+})();
 const results = [];
 let stoppedService = null;
 let cleaningUp = false;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const userId = (scenario) => `${userPrefix}-${scenario}`;
+const userId = (scenario) => (REMOTE && REMOTE_SUBJECT
+  ? REMOTE_SUBJECT : `${userPrefix}-${scenario}`);
 const openSockets = new Set();
 
 function trackSocket(socket) {
@@ -41,7 +63,7 @@ function scheduleFor(user, title, delayMs, idempotencyKey = randomUUID()) {
 }
 
 async function restoreAndCleanup() {
-  if (cleaningUp) return;
+  if (cleaningUp || REMOTE) return;
   cleaningUp = true;
 
   if (stoppedService) {
@@ -65,6 +87,7 @@ async function restoreAndCleanup() {
 }
 
 async function printFailureLogs() {
+  if (REMOTE) return;
   for (const service of ['backend', 'temporal']) {
     console.error(`\n--- last 50 lines: ${service} ---`);
     console.error(await docker.logs(service, 50));
@@ -84,7 +107,9 @@ async function runScenarios() {
     assertEqual(response.status, 201, 'schedule status');
     observations.id = response.body.id;
 
-    assert(await docker.workflowExists(response.body.id), 'durable workflow exists');
+    if (!REMOTE) {
+      assert(await docker.workflowExists(response.body.id), 'durable workflow exists');
+    }
 
     const message = await socket.waitForMessage((m) => m.id === response.body.id, TIMEOUT_MS);
     observations.messageAt = new Date().toISOString();
@@ -126,7 +151,8 @@ async function runScenarios() {
 
     const listed = await api.list(user);
     observations.rowCount = listed.body.length;
-    assertEqual(listed.body.length, 1, 'row count after duplicate');
+    const matching = listed.body.filter((row) => row.id === first.body.id);
+    assertEqual(matching.length, 1, 'exactly one row for the idempotency key');
 
     await socket.waitForMessage((m) => m.id === first.body.id, TIMEOUT_MS);
     await sleep(1000);
@@ -188,24 +214,28 @@ async function runScenarios() {
     socket.close();
   });
 
-  await runScenario('temporal-unavailable', results, async (observations) => {
-    const user = userId('temporal');
-    await docker.stopService('temporal');
-    stoppedService = 'temporal';
+  if (!REMOTE) {
+    await runScenario('temporal-unavailable', results, async (observations) => {
+      const user = userId('temporal');
+      await docker.stopService('temporal');
+      stoppedService = 'temporal';
 
-    const { response } = await scheduleFor(user, 'temporal', 10000);
-    observations.scheduleStatus = response.status;
-    assertEqual(response.status, 503, 'schedule status with temporal down');
+      const { response } = await scheduleFor(user, 'temporal', 10000);
+      observations.scheduleStatus = response.status;
+      assertEqual(response.status, 503, 'schedule status with temporal down');
 
-    const listed = await api.list(user);
-    observations.rowCount = listed.body.length;
-    assertEqual(listed.body.length, 0, 'no row persisted when temporal is unavailable');
+      const listed = await api.list(user);
+      observations.rowCount = listed.body.length;
+      assertEqual(listed.body.length, 0, 'no row persisted when temporal is unavailable');
 
-    await docker.startService('temporal');
-    stoppedService = null;
-    await docker.waitForTemporal();
-    await docker.waitForHealth(BASE_URL);
-  });
+      await docker.startService('temporal');
+      stoppedService = null;
+      await docker.waitForTemporal();
+      await docker.waitForHealth(BASE_URL);
+    });
+  } else {
+    log('skip temporal-unavailable: Docker control is unavailable in remote mode');
+  }
 
   log('repeatability: all users are scoped to ' + userPrefix);
 }
@@ -234,10 +264,18 @@ async function runBreakDelivery() {
 }
 
 async function main() {
-  log(`runId=${runId} baseUrl=${BASE_URL} breakDelivery=${BREAK_DELIVERY}`);
+  log(`runId=${runId} baseUrl=${BASE_URL} remote=${REMOTE} breakDelivery=${BREAK_DELIVERY}`);
 
   try {
-    await docker.ensureStack(BASE_URL);
+    if (REMOTE) {
+      if (!TOKEN || !REMOTE_SUBJECT) {
+        throw new Error('remote mode requires a bearer token with a subject');
+      }
+      const status = await api.health();
+      if (status !== 200) throw new Error(`health returned ${status}`);
+    } else {
+      await docker.ensureStack(BASE_URL);
+    }
   } catch (error) {
     console.error(`E2E FAIL: prerequisite: ${error.message}`);
     return 2;
@@ -248,6 +286,7 @@ async function main() {
 
   try {
     if (BREAK_DELIVERY) {
+      if (REMOTE) throw new Error('--break-delivery requires Docker and cannot run remotely');
       exitCode = await runBreakDelivery();
       if (exitCode !== 0) {
         finalMessage = 'E2E FAIL: delivery did not arrive after backend stop (expected for --break-delivery)';

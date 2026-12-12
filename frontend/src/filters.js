@@ -1,4 +1,4 @@
-export const STATUSES = ['all', 'scheduled', 'sending', 'delivered', 'failed', 'cancelled'];
+export const STATUSES = ['all', 'scheduled', 'sending', 'delivered', 'failed', 'undelivered', 'cancelled'];
 
 const toMillis = (value) => {
   if (value === null || value === undefined || value === '') return null;
@@ -6,12 +6,12 @@ const toMillis = (value) => {
   return Number.isNaN(ms) ? null : ms;
 };
 
-/** Returns a validation message when the date range is inverted, else null. */
+/** Returns a validation message when the date range is inverted, else null. Message in Spanish. */
 export function rangeError(filters) {
   const from = toMillis(filters?.from);
   const to = toMillis(filters?.to);
   return from !== null && to !== null && from > to
-    ? 'The "from" date must be before the "to" date'
+    ? 'La fecha "Desde" debe ser anterior a la fecha "Hasta"'
     : null;
 }
 

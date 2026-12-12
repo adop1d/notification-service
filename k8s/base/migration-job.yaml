@@ -1,0 +1,77 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: notifications-migrate
+  namespace: notifications
+  labels:
+    app: notifications-migrate
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app: notifications-migrate
+    spec:
+      restartPolicy: Never
+      serviceAccountName: worker
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: notifications/backend:1.0.0
+          command:
+            - java
+            - -cp
+            - /app/app.jar
+            - com.notifications.persistence.DatabaseMigrator
+          env:
+            - name: MIGRATION_POSTGRES_URL
+              valueFrom:
+                secretKeyRef:
+                  name: notifications-secret
+                  key: MIGRATION_POSTGRES_URL
+            - name: MIGRATION_POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: notifications-secret
+                  key: MIGRATION_POSTGRES_USER
+            - name: MIGRATION_POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: notifications-secret
+                  key: MIGRATION_POSTGRES_PASSWORD
+            - name: POSTGRES_SSL_ROOT_CERT_PATH
+              value: /etc/notifications/ca.crt
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: db-ca
+              mountPath: /etc/notifications
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: db-ca
+          secret:
+            secretName: notifications-secret
+            items:
+              - key: ca.crt
+                path: ca.crt

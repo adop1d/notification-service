@@ -1,0 +1,36 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: notifications-api
+  namespace: notifications
+  annotations:
+    kubernetes.io/ingress.class: gce
+    kubernetes.io/ingress.global-static-ip-name: notifications-<ENV>-api
+    networking.gke.io/managed-certificates: notifications-api-cert
+    networking.gke.io/v1beta1.FrontendConfig: notifications-frontendconfig
+spec:
+  rules:
+    - host: api.<ENV>.<BASE_DOMAIN>
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: notifications-backend
+                port:
+                  name: http
+          - path: /ws
+            pathType: Prefix
+            backend:
+              service:
+                name: notifications-backend
+                port:
+                  name: http
+          - path: /health
+            pathType: Prefix
+            backend:
+              service:
+                name: notifications-backend
+                port:
+                  name: http

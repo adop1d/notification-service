@@ -1,0 +1,11 @@
+{
+  "uid": "data-events",
+  "title": "Notifications — Data and events",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "panels": [
+    {"type": "timeseries", "title": "Pub/Sub undelivered messages", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}, "targets": [{"expr": "sum(pubsub_subscription_num_undelivered_messages{subscription=~\"ws-delivery-.*\"})", "refId": "A"}]},
+    {"type": "timeseries", "title": "Cloud SQL backends", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}, "targets": [{"expr": "cloudsql_database_postgresql_num_backends", "refId": "A"}]},
+    {"type": "timeseries", "title": "Delivery failures (log metric)", "gridPos": {"h": 6, "w": 24, "x": 0, "y": 8}, "targets": [{"expr": "sum(rate(logging_googleapis_com_user_notifications_delivery_failures[5m]))", "refId": "A"}]}
+  ]
+}

@@ -1,66 +1,178 @@
-import { useRef, useState } from 'react';
-import { listNotifications, getNotification, cancelNotification } from './api.js';
+import { useEffect, useRef, useState } from 'react';
+import { sileo, Toaster } from 'sileo';
+import 'sileo/styles.css';
+import { configureApi, listNotifications, getNotification, cancelNotification } from './api.js';
 import { applyFilters, rangeError, isFiltering, upsertById } from './filters.js';
-import { useNotificationSocket } from './useNotificationSocket.js';
+import { configureSocket, useNotificationSocket } from './useNotificationSocket.js';
+import { useAuth } from './auth/AuthProvider.jsx';
+import FilterBar from './components/FilterBar.jsx';
+import ConfirmDialog from './components/ConfirmDialog.jsx';
 import ScheduleForm from './components/ScheduleForm.jsx';
 import NotificationList from './components/NotificationList.jsx';
+import Pagination from './components/Pagination.jsx';
 import ConnectionBadge from './components/ConnectionBadge.jsx';
+import AppHeader from './components/AppHeader.jsx';
+import InlineNotice from './components/InlineNotice.jsx';
+import OfflineBanner from './components/OfflineBanner.jsx';
+import { useAnnouncements } from './useAnnouncements.js';
+import { playDeliveryChime } from './sound.js';
+import { LocaleProvider, useLocale } from './i18n.jsx';
 
 const EMPTY_FILTERS = { status: 'all', from: '', to: '' };
+const PAGE_SIZE = 8;
 
-export default function App() {
-  const [userIdInput, setUserIdInput] = useState('');
-  const [userId, setUserId] = useState('');
+function Dashboard({ config }) {
+  const runtime = config || {
+    apiBaseUrl: 'http://localhost:8080',
+    wsBaseUrl: 'ws://localhost:8080',
+  };
+  const { enabled, sub, user, getToken, signOut } = useAuth();
+  const { copy } = useLocale();
+  const userId = sub || 'local-user';
   const [notifications, setNotifications] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [listError, setListError] = useState(null);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [page, setPage] = useState(1);
   const [rowStates, setRowStates] = useState({});
-  const [notice, setNotice] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [formKey, setFormKey] = useState(0);
+  const [online, setOnline] = useState(true);
+  const [highlights, setHighlights] = useState({});
   const currentUser = useRef('');
+  const loadedRef = useRef(false);
+  const highlightTimers = useRef({});
+  const previousConnection = useRef('idle');
+  const { announce, politeMessage, assertiveMessage } = useAnnouncements();
+
+  configureApi({
+    baseUrl: runtime.apiBaseUrl,
+    getToken: enabled ? getToken : null,
+  });
+  configureSocket({
+    wsBaseUrl: runtime.wsBaseUrl,
+    getToken: enabled ? getToken : null,
+  });
 
   const load = async (uid) => {
     if (!uid) return;
-    setLoading(true);
-    setListError(null);
+    setRefreshing(true);
     const response = await listNotifications(uid);
     if (uid !== currentUser.current) return;
     if (response.ok) {
       setNotifications(response.data);
+      setListError(null);
+    } else if (loadedRef.current) {
+      // Background refresh failure: keep the rows the user is reading.
+      setListError(response.error);
     } else {
       setNotifications([]);
       setListError(response.error);
     }
-    setLoading(false);
+    loadedRef.current = true;
+    setHasLoaded(true);
+    setRefreshing(false);
   };
+
+  useEffect(() => {
+    currentUser.current = userId;
+    loadedRef.current = false;
+    setNotifications([]);
+    setRowStates({});
+    setListError(null);
+    setSessionExpired(false);
+    setHasLoaded(false);
+    setPage(1);
+    load(userId);
+  }, [userId]);
+
+  useEffect(() => {
+    const handleOnline = () => setOnline(true);
+    const handleOffline = () => setOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const connectionState = useNotificationSocket(
     userId,
     (message) => {
-      setNotifications((previous) =>
-        upsertById(previous, { ...message, status: message.status || 'delivered' }),
-      );
+      if (!message || typeof message !== 'object') return;
+      const next = { ...message, status: message.status || 'delivered' };
+      setNotifications((previous) => upsertById(previous, next));
+      if (!next.id) return;
+
+      setHighlights((previous) => ({ ...previous, [next.id]: true }));
+      clearTimeout(highlightTimers.current[next.id]);
+      highlightTimers.current[next.id] = setTimeout(() => {
+        setHighlights((previous) => {
+          const nextHighlights = { ...previous };
+          delete nextHighlights[next.id];
+          return nextHighlights;
+        });
+      }, 600);
+
+      if (next.status === 'delivered') {
+        announce('polite', copy.ANNOUNCE_DELIVERED(next.title || copy.FALLBACK_NOTIFICATION_TITLE), `${next.id}:delivered`);
+        sileo.success({
+          title: copy.TOAST_DELIVERED,
+          description: next.title || copy.FALLBACK_NOTIFICATION_TITLE,
+          duration: 6000,
+          fill: '#111111',
+        });
+        playDeliveryChime();
+      } else if (next.status === 'cancelled') {
+        announce('polite', copy.ANNOUNCE_CANCELLED(next.title || copy.FALLBACK_NOTIFICATION_TITLE), `${next.id}:cancelled`);
+      }
     },
     () => load(currentUser.current),
   );
 
-  const applyUser = (event) => {
-    event.preventDefault();
-    const trimmed = userIdInput.trim();
-    if (!trimmed) return;
-    currentUser.current = trimmed;
-    setUserId(trimmed);
-    setNotifications([]);
-    setRowStates({});
-    setNotice(null);
-    load(trimmed);
-  };
+  useEffect(() => {
+    const previous = previousConnection.current;
+    previousConnection.current = connectionState.status;
+    if (
+      connectionState.status === 'connected' &&
+      (previous === 'reconnecting' || previous === 'disconnected') &&
+      connectionState.lastConnectedAt
+    ) {
+      announce(
+        'polite',
+        copy.ANNOUNCE_RECONNECTED,
+        `connection:${connectionState.lastConnectedAt}`,
+      );
+    }
+  }, [connectionState.status, connectionState.lastConnectedAt]);
+
+  useEffect(
+    () => () => {
+      Object.values(highlightTimers.current).forEach(clearTimeout);
+    },
+    [],
+  );
 
   const setRowState = (id, state) => {
     setRowStates((previous) => ({ ...previous, [id]: state }));
   };
 
-  const handleCancel = async (notification) => {
+  const expireSession = () => {
+    setSessionExpired(true);
+    setRowStates({});
+    setCancelTarget(null);
+    setFormKey((key) => key + 1);
+    if (enabled) signOut?.();
+  };
+
+  const handleCancel = (notification) => {
+    setCancelTarget(notification);
+  };
+
+  const handleConfirmCancel = async (notification) => {
     setRowState(notification.id, { busy: true });
     const response = await cancelNotification(notification.id);
 
@@ -70,98 +182,169 @@ export default function App() {
           item.id === notification.id ? { ...item, status: 'cancelled' } : item,
         ),
       );
-      setRowState(notification.id, { notice: 'Notification cancelled' });
+      setRowState(notification.id, { notice: copy.CANCEL_ROW_NOTICE });
+      setCancelTarget(null);
+      // The cancel trigger disappears after success; move focus to the row.
+      document.querySelector(`[data-notification-id="${notification.id}"]`)?.focus();
+      return;
+    }
+
+    if (response.status === 401) {
+      expireSession();
       return;
     }
 
     if (response.status === 400) {
-      setRowState(notification.id, {
-        error: `This notification can no longer be cancelled. ${response.error || ''}`.trim(),
-      });
+      setRowState(notification.id, { error: copy.ANNOUNCE_ERROR_CANCEL_DELIVERED });
       const fresh = await getNotification(notification.id);
       if (fresh.ok) {
         setNotifications((previous) => upsertById(previous, fresh.data));
       }
+      setCancelTarget(null);
       return;
     }
 
-    setRowState(notification.id, { error: response.error || 'Cancel failed' });
+    setRowState(notification.id, { error: copy.ANNOUNCE_ERROR_CANCEL });
+    setCancelTarget(null);
   };
 
   const filterError = rangeError(filters);
   const visible = applyFilters(notifications, filters);
   const filtersActive = isFiltering(filters);
+  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageStart = (currentPage - 1) * PAGE_SIZE;
+  const pageRows = visible.slice(pageStart, pageStart + PAGE_SIZE);
+
+  const changeFilters = (next) => {
+    setFilters(next);
+    setPage(1);
+  };
+
+  const changePage = (next) => {
+    setPage(next);
+    document.querySelector('.notification-ledger')?.scrollIntoView?.({ block: 'start' });
+  };
 
   return (
-    <main className="app">
-      <header className="user-bar">
-        <form onSubmit={applyUser}>
-          <label htmlFor="user-id">User ID</label>
-          <input
-            id="user-id"
-            value={userIdInput}
-            onChange={(event) => setUserIdInput(event.target.value)}
-          />
-          <button type="submit">Apply</button>
-        </form>
-        <ConnectionBadge state={connectionState} />
-      </header>
-
-      {notice && <p className="notice">{notice}</p>}
-
-      <ScheduleForm
-        userId={userId}
-        onScheduled={(notification) => {
-          setNotifications((previous) => upsertById(previous, notification));
+    <main id="main-content" className="app" tabIndex={-1}>
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById('main-content')?.focus();
         }}
-      />
+      >
+        {copy.SKIP_LINK}
+      </a>
+      <AppHeader account={user?.email || userId}>
+        <ConnectionBadge
+          state={connectionState.status}
+          lastConnectedAt={connectionState.lastConnectedAt}
+          retryCount={connectionState.retryCount}
+          onRetry={connectionState.retryNow}
+        />
+      </AppHeader>
 
-      <section className="filters">
-        <label htmlFor="filter-status">Status</label>
-        <select
-          id="filter-status"
-          value={filters.status}
-          onChange={(event) => setFilters({ ...filters, status: event.target.value })}
-        >
-          <option value="all">All statuses</option>
-          <option value="scheduled">scheduled</option>
-          <option value="sending">sending</option>
-          <option value="delivered">delivered</option>
-          <option value="failed">failed</option>
-          <option value="cancelled">cancelled</option>
-        </select>
+      <div className="page-head">
+        <h1 className="page-title">{copy.PAGE_TITLE}</h1>
+        <p className="page-intro">{copy.PAGE_INTRO}</p>
+      </div>
 
-        <label htmlFor="filter-from">From</label>
-        <input
-          id="filter-from"
-          type="datetime-local"
-          value={filters.from}
-          onChange={(event) => setFilters({ ...filters, from: event.target.value })}
+      <div className="live-regions">
+        <span aria-live="polite" aria-atomic="true" className="sr-only" id="polite-announcements">
+          {politeMessage}
+        </span>
+        <span aria-live="assertive" aria-atomic="true" className="sr-only" id="assertive-announcements">
+          {assertiveMessage}
+        </span>
+      </div>
+
+      {sessionExpired && <InlineNotice kind="error">{copy.SESSION_EXPIRED}</InlineNotice>}
+      {(!online ||
+        connectionState.status === 'reconnecting' ||
+        connectionState.status === 'disconnected') && (
+        <OfflineBanner
+          reconnecting={connectionState.status === 'reconnecting'}
+          onRetry={() => {
+            connectionState.retryNow?.();
+            load(currentUser.current);
+          }}
+        />
+      )}
+
+      <div className="workspace">
+        <ScheduleForm
+          key={formKey}
+          userId={userId}
+          onAuthExpired={expireSession}
+          onScheduled={(notification) => {
+            setNotifications((previous) => upsertById(previous, notification));
+          }}
         />
 
-        <label htmlFor="filter-to">To</label>
-        <input
-          id="filter-to"
-          type="datetime-local"
-          value={filters.to}
-          onChange={(event) => setFilters({ ...filters, to: event.target.value })}
+        <div className="activity">
+          <h2 className="activity__heading">{copy.ACTIVITY_HEADING}</h2>
+          <FilterBar
+            filters={filters}
+            onFilterChange={changeFilters}
+            visibleCount={visible.length}
+            onClearAll={() => changeFilters(EMPTY_FILTERS)}
+          />
+          {filterError && <p role="alert" className="error">{filterError}</p>}
+
+          {listError && notifications.length > 0 && (
+            <InlineNotice kind="error">{copy.LIST_ERROR_HEADING}</InlineNotice>
+          )}
+          {refreshing && hasLoaded && (
+            <span className="sr-only" role="status">
+              {copy.REFRESHING}
+            </span>
+          )}
+
+          <NotificationList
+            notifications={pageRows}
+            loading={!hasLoaded}
+            error={notifications.length > 0 ? null : listError}
+            filtersActive={filtersActive}
+            onRetry={() => load(currentUser.current)}
+            onClearFilters={() => changeFilters(EMPTY_FILTERS)}
+            onSchedule={() => document.getElementById('schedule-title')?.focus()}
+            onCancel={handleCancel}
+            rowStates={rowStates}
+            highlightedIds={highlights}
+          />
+          <Pagination
+            page={currentPage}
+            pageCount={pageCount}
+            firstItem={visible.length === 0 ? 0 : pageStart + 1}
+            lastItem={Math.min(pageStart + PAGE_SIZE, visible.length)}
+            total={visible.length}
+            onPageChange={changePage}
+          />
+        </div>
+      </div>
+
+      {cancelTarget && (
+        <ConfirmDialog
+          open
+          title={copy.DIALOG_CANCEL_TITLE}
+          description={copy.dialogCancelDescription(cancelTarget)}
+          onConfirm={() => handleConfirmCancel(cancelTarget)}
+          onCancel={() => setCancelTarget(null)}
+          busy={rowStates[cancelTarget.id]?.busy}
         />
-
-        <button type="button" onClick={() => setFilters(EMPTY_FILTERS)}>
-          Clear filters
-        </button>
-      </section>
-      {filterError && <p role="alert" className="error">{filterError}</p>}
-
-      <NotificationList
-        notifications={visible}
-        loading={loading}
-        error={listError}
-        filtersActive={filtersActive}
-        onRetry={() => load(currentUser.current)}
-        onCancel={handleCancel}
-        rowStates={rowStates}
-      />
+      )}
     </main>
+  );
+}
+
+export default function App({ config }) {
+  return (
+    <LocaleProvider>
+      <Dashboard config={config} />
+      <Toaster position="top-center" offset={80} />
+    </LocaleProvider>
   );
 }

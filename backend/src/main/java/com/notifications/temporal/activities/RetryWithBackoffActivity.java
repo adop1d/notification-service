@@ -22,11 +22,11 @@ public class RetryWithBackoffActivity implements RetryWithBackoffActivityIntf {
         this.initialBackoffMs = initialBackoffMs;
     }
 
-    /** Exponential backoff: initialBackoffMs * 2^(attempt-1). */
+    /** Exponential backoff: initialBackoffMs * 2^(attempt-1), capped at 30 s. */
     public long calculateBackoffMs(int attempt) {
         if (attempt < 1) {
             return 0;
         }
-        return initialBackoffMs * (1L << (attempt - 1));
+        return Math.min(30_000, initialBackoffMs * (1L << (attempt - 1)));
     }
 }

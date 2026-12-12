@@ -7,6 +7,11 @@ Thumbs.db
 .vscode/
 .idea/
 
+# Local environment files only; examples and docs stay tracked
+.env
+.env.local
+.env.*.local
+
 # Java / Gradle
 *.class
 *.jar
@@ -20,32 +25,35 @@ out/
 *.rlib
 *.prof*
 *.log
-.env*
 
 # Node.js / TypeScript / Vite
 node_modules/
 dist/
 build/
 *.log
-.env*
-package-lock.json
 yarn.lock
 pnpm-lock.yaml
 
 # Docker
 node_modules/
 .git/
-Dockerfile*
-.dockerignore
 *.log*
-.env*
 coverage/
 
 # Temporal / local dev
 *.db
 *.db-journal
 
-# omp / spec-kit local state (machine-local, not shared)
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+*.tfvars
+!*.tfvars.example
+
+# OpenTelemetry / local output
 .omp/
 .specify/feature.json
 .specify/integrations/packages/
