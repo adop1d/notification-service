@@ -1,6 +1,6 @@
 # Notification Scheduler
 
-Servicio de notificaciones programadas con entrega duradera: API REST para programar mensajes a una hora dada, entrega en tiempo real vía WebSocket y workflows con Temporal que sobreviven reinicios, cancelación antes del push y reintentos con backoff ante desconexiones.
+Servicio de notificaciones programadas con entrega duradera: API REST para programar mensajes a una hora dada, entrega en tiempo real vía WebSocket y workflows con Temporal que sobreviven reinicios, cancelación antes del push y reintentos con backoff ante desconexiones. La interfaz React muestra la actividad paginada, avisa cada entrega en vivo y explica el resultado (`delivered`, `failed`, `undelivered`).
 
 ## Stack
 
@@ -108,8 +108,8 @@ cd frontend && npm run check:contrast
 cd frontend && npm run check:bundle
 ```
 
-- Backend: actividades, ramas del workflow y métricas; `mvn test` pasa.
-- Frontend: filtrado, mapeo de errores de API, formulario de scheduling (incluyendo claves de idempotencia), lista de notificaciones y reconexión WebSocket. La suite incluye estados, errores, teclado y accesibilidad (axe), además de los tests de idioma y completitud de traducciones. `check:contrast` verifica tokens en claro y oscuro; `check:bundle` exige ≤ 200 KB gzip para la entrada del dashboard.
+- Backend: **123 tests** de actividades, ramas del workflow y métricas; `mvn test` pasa.
+- Frontend: **20 archivos / 158 tests** de filtrado, errores de API, formulario, lista, paginación, reconexión WebSocket, estados, teclado, accesibilidad (axe), temas e idiomas. `check:contrast` pasa 30/30 y `check:bundle` exige ≤ 200 KB gzip para la entrada del dashboard.
 
 ### Idiomas
 
@@ -158,6 +158,7 @@ Runbooks: [alerting](ops/runbooks/alerting.md), [Temporal](ops/runbooks/temporal
 - [DESIGN.md](DESIGN.md) — sistema visual, accesibilidad y evidencia de rendimiento del rediseño
 - [Quickstart](specs/004-gcp-production-deployment/quickstart.md) — despliegue GCP, configuración y validación
 - [Configuration contract](specs/004-gcp-production-deployment/contracts/configuration.md) — variables backend/frontend y reglas de validación
+- [Spec 005](specs/005-frontend-redesign/spec.md) · [Plan](specs/005-frontend-redesign/plan.md) · [Tasks](specs/005-frontend-redesign/tasks.md) — rediseño, paginación, cabecera, entrega en vivo y estados de resultado
 - [Spec 004](specs/004-gcp-production-deployment/spec.md) · [Plan](specs/004-gcp-production-deployment/plan.md) · [Tasks](specs/004-gcp-production-deployment/tasks.md)
 - [Quickstart legacy](specs/003-release-readiness/quickstart.md) — flujos detallados y salida esperada
 - [Spec scheduled notifications](specs/001-scheduled-notifications/spec.md) · [Plan](specs/001-scheduled-notifications/plan.md) · [Tasks](specs/001-scheduled-notifications/tasks.md)
