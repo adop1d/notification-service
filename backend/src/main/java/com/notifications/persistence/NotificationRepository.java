@@ -50,7 +50,7 @@ public class NotificationRepository {
                 String sql = "INSERT INTO notifications " +
                     "(id, user_id, title, body, scheduled_at, status, channel, " +
                     "attempts, max_attempts, created_at, temporal_workflow_id, idempotency_key) " +
-                    "VALUES (?, ?, ?, ?, ?, 'scheduled', ?, 0, 5, now(), ?, ?)";
+                    "VALUES (?, ?, ?, ?, ?, 'scheduled', ?, 0, 12, now(), ?, ?)";
                 try (Connection conn = dataSource.getConnection();
                      PreparedStatement ps = conn.prepareStatement(sql)) {
                     ps.setObject(1, id);
@@ -364,11 +364,12 @@ public class NotificationRepository {
         return Future.fromCompletionStage(
             CompletableFuture.supplyAsync(() -> {
                 String sql;
+                boolean failure = "failed".equals(status) || "undelivered".equals(status);
                 if ("delivered".equals(status)) {
                     sql = "UPDATE notifications SET status = 'delivered', " +
                         "delivered_at = ?, error_message = NULL WHERE id = ?";
-                } else if ("failed".equals(status)) {
-                    sql = "UPDATE notifications SET status = 'failed', " +
+                } else if (failure) {
+                    sql = "UPDATE notifications SET status = ?, " +
                         "delivered_at = NULL, error_message = ? WHERE id = ?";
                 } else {
                     sql = "UPDATE notifications SET status = ?, " +
@@ -379,9 +380,10 @@ public class NotificationRepository {
                     if ("delivered".equals(status)) {
                         ps.setTimestamp(1, deliveredAt != null ? Timestamp.from(deliveredAt) : null);
                         ps.setObject(2, id);
-                    } else if ("failed".equals(status)) {
-                        ps.setString(1, errorMessage);
-                        ps.setObject(2, id);
+                    } else if (failure) {
+                        ps.setString(1, status);
+                        ps.setString(2, errorMessage);
+                        ps.setObject(3, id);
                     } else {
                         ps.setString(1, status);
                         ps.setObject(2, id);

@@ -16,6 +16,9 @@ describe('Spanish status labels (copy.js)', () => {
   it('maps failed to Fallida', () => {
     expect(statusLabel('failed')).toBe('Fallida');
   });
+  it('maps undelivered to No entregada', () => {
+    expect(statusLabel('undelivered')).toBe('No entregada');
+  });
   it('maps cancelled to Cancelada', () => {
     expect(statusLabel('cancelled')).toBe('Cancelada');
   });

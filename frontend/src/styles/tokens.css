@@ -1,74 +1,84 @@
-/* Design tokens — Dispatch Ledger.
+/* Design tokens — Intercom-inspired dispatch dashboard.
    Consume these by name. No component may introduce an ad-hoc color, font,
    spacing, radius, shadow, or duration.
-   Light is the default; dark is automatic via prefers-color-scheme: dark. */
+   Light is the default; dark is explicit via data-theme="dark". */
 
 /* ---------- Color roles ---------- */
 :root {
-  --color-paper: #F6F3EC;
-  --color-surface: #FFFDF8;
+  --color-paper: #F5F1EC;
+  --color-surface: #FFFFFF;
   --color-surface-raised: #FFFFFF;
-  --color-ink: #1E1C18;
-  --color-ink-muted: #625D53;
-  --color-ink-subtle: #7A7468;
+  --color-ink: #111111;
+  --color-ink-muted: #626260;
+  --color-ink-subtle: #6F6A63;
+  --color-hairline: #D3CEC6;
   --color-line: #8A8477;
   --color-line-strong: #7A7468;
-  --color-accent: #1F5C4A;
-  --color-accent-hover: #174A3B;
-  --color-accent-soft: #E3EFE9;
-  --color-danger: #A32A2A;
-  --color-danger-soft: #F7E4E1;
+  --color-accent: #FF5600;
+  --color-accent-hover: #E64D00;
+  --color-accent-soft: #FFF0E9;
+  --color-on-accent: #111111;
+  --color-primary: #111111;
+  --color-primary-hover: #000000;
+  --color-on-primary: #FFFFFF;
+  --color-danger: #B42318;
+  --color-danger-soft: #FCE8E6;
+  --color-on-danger: #FFFFFF;
   --color-warning: #7A5200;
   --color-warning-soft: #FBF0D5;
   --color-info: #1E4E79;
   --color-info-soft: #E4EEF7;
-  --color-success: #1F5C4A;
-  --color-success-soft: #E3EFE9;
-  --color-neutral-soft: #ECE8DF;
-  --color-focus: #1F5C4A;
-  --color-backdrop: rgba(30, 28, 24, 0.45);
+  --color-success: #0F6B3F;
+  --color-success-soft: #E6F4EC;
+  --color-neutral-soft: #ECE7DF;
+  --color-focus: #111111;
+  --color-backdrop: rgba(17, 17, 17, 0.45);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-paper: #161512;
-    --color-surface: #1E1C18;
-    --color-surface-raised: #26231E;
-    --color-ink: #F2EEE5;
-    --color-ink-muted: #B8B1A3;
-    --color-ink-subtle: #948C7D;
-    --color-line: #7A7468;
-    --color-line-strong: #948C7D;
-    --color-accent: #8FD3B8;
-    --color-accent-hover: #A8E3CB;
-    --color-accent-soft: #243B32;
-    --color-danger: #F0A3A3;
-    --color-danger-soft: #3E2424;
-    --color-warning: #E8C56B;
-    --color-warning-soft: #3A3020;
-    --color-info: #9CC4E8;
-    --color-info-soft: #243241;
-    --color-success: #8FD3B8;
-    --color-success-soft: #243B32;
-    --color-neutral-soft: #2C2822;
-    --color-focus: #8FD3B8;
-    --color-backdrop: rgba(0, 0, 0, 0.6);
-  }
+:root[data-theme='dark'] {
+  --color-paper: #0F0F0E;
+  --color-surface: #171716;
+  --color-surface-raised: #1F1E1B;
+  --color-ink: #F5F1EC;
+  --color-ink-muted: #B8B1A3;
+  --color-ink-subtle: #948C7D;
+  --color-hairline: #2E2C28;
+  --color-line: #7A7468;
+  --color-line-strong: #8A8477;
+  --color-accent: #FF7A45;
+  --color-accent-hover: #FF9466;
+  --color-accent-soft: #3A2117;
+  --color-on-accent: #111111;
+  --color-primary: #F5F1EC;
+  --color-primary-hover: #FFFFFF;
+  --color-on-primary: #111111;
+  --color-danger: #FF9B9B;
+  --color-danger-soft: #3A1D1D;
+  --color-on-danger: #111111;
+  --color-warning: #F2C94C;
+  --color-warning-soft: #3A3020;
+  --color-info: #9CC4E8;
+  --color-info-soft: #243241;
+  --color-success: #7EE2B8;
+  --color-success-soft: #1E3B2E;
+  --color-neutral-soft: #2A2722;
+  --color-focus: #FF7A45;
+  --color-backdrop: rgba(0, 0, 0, 0.65);
 }
 
 /* ---------- Typography ---------- */
 :root {
-  --font-display: ui-serif, Georgia, "Times New Roman", serif;
-  --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Inter", "Söhne", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-ui: "Inter", "Söhne", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;
-  --text-lg: 1.125rem;
+  --text-lg: 1.0625rem;
   --text-xl: 1.375rem;
   --text-2xl: 1.75rem;
-  --text-3xl: 2.25rem;
+  --text-3xl: 2.5rem;
 }
 
 /* ---------- Space (4 pt scale) ---------- */
@@ -87,9 +97,11 @@
 
 /* ---------- Radii ---------- */
 :root {
-  --radius-xs: 2px;
-  --radius-sm: 4px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
   --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
 }
 
 /* ---------- Motion ---------- */
@@ -98,16 +110,14 @@
   --motion-base: 160ms;
   --motion-slow: 200ms;
   --motion-row: 600ms;
-  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 /* ---------- Shadows ---------- */
 :root {
-  --shadow-dialog: 0 24px 64px rgba(30, 28, 24, 0.24);
+  --shadow-dialog: 0 24px 64px rgba(17, 17, 17, 0.18);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.55);
-  }
+:root[data-theme='dark'] {
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.6);
 }

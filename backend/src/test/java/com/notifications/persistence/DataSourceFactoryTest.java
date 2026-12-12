@@ -61,7 +61,7 @@ class DataSourceFactoryTest {
     void migrationsConvergeWhenRunTwice() throws SQLException {
         DataSourceFactory.migrate(dataSource);
         List<String> firstRun = appliedVersions();
-        assertEquals(List.of("1", "2"), firstRun);
+        assertEquals(List.of("1", "2", "3"), firstRun);
 
         DataSourceFactory.migrate(dataSource);
 

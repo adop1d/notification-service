@@ -1,14 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import { utilityIcon } from './icons.jsx';
 import { formatLocalTime } from '../format.js';
-import {
-  ACTION_RETRY_NOW,
-  CONNECTION_DETAILS,
-  CONNECTION_LABELS,
-  CONNECTION_LAST_UPDATE,
-  CONNECTION_PANEL_LABEL,
-  CONNECTION_RETRY_COUNT,
-} from '../copy.js';
+import { useLocale } from '../i18n.jsx';
 
 const ICONS = {
   connecting: 'clock',
@@ -26,11 +19,12 @@ export default function ConnectionBadge({
   retryCount = 0,
   onRetry,
 }) {
+  const { locale, copy } = useLocale();
   const [open, setOpen] = useState(false);
   const buttonRef = useRef(null);
   const panelId = useId();
 
-  const label = CONNECTION_LABELS[state];
+  const label = copy.CONNECTION_LABELS[state];
   if (!label) return null;
 
   const close = () => {
@@ -57,7 +51,7 @@ export default function ConnectionBadge({
           id={panelId}
           className="connection-panel"
           role="group"
-          aria-label={CONNECTION_PANEL_LABEL}
+          aria-label={copy.CONNECTION_PANEL_LABEL}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               event.stopPropagation();
@@ -65,23 +59,23 @@ export default function ConnectionBadge({
             }
           }}
         >
-          <p>{CONNECTION_DETAILS[state]}</p>
+          <p>{copy.CONNECTION_DETAILS[state]}</p>
           {lastConnectedAt ? (
             <p className="connection-panel__meta">
-              {CONNECTION_LAST_UPDATE}{' '}
+              {copy.CONNECTION_LAST_UPDATE}{' '}
               <time dateTime={new Date(lastConnectedAt).toISOString()}>
-                {formatLocalTime(lastConnectedAt)}
+                {formatLocalTime(lastConnectedAt, { locale })}
               </time>
             </p>
           ) : null}
           {retryCount > 0 ? (
             <p className="connection-panel__meta">
-              {CONNECTION_RETRY_COUNT(retryCount)}
+              {copy.connectionRetryCount(retryCount)}
             </p>
           ) : null}
           {onRetry && (state === 'reconnecting' || state === 'disconnected') ? (
             <button type="button" onClick={onRetry}>
-              {ACTION_RETRY_NOW}
+              {copy.ACTION_RETRY_NOW}
             </button>
           ) : null}
         </div>

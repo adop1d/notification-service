@@ -77,6 +77,11 @@ describe('ScheduleForm — Spanish validation (schedule-form.test.jsx)', () => {
     expect(screen.getByText(/4\/200/)).toBeInTheDocument();
   });
 
+  it('explains that delivery needs the dashboard open', () => {
+    render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
+    expect(screen.getByText(/panel/i)).toBeInTheDocument();
+  });
+
   it('rejects a scheduled time in the past or equal to now with a Spanish future-time message', () => {
     render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
     fillForm({ when: localInput(new Date(Date.now() - 60000)) });
@@ -102,11 +107,19 @@ describe('ScheduleForm — Spanish validation (schedule-form.test.jsx)', () => {
     expect(payload.channel).toBe('websocket');
   });
 
-  it('sets min on the datetime input to now and shows a timezone hint', () => {
-    render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
-    const input = screen.getByLabelText(/programar en/i);
-    expect(input).toHaveAttribute('min');
-    expect(screen.getByText(/tu hora local/i)).toBeInTheDocument();
+  it('sets min to the current local minute so today remains selectable', () => {
+    // 02:00 UTC is still the previous day in America/New_York.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T02:00:00Z'));
+    try {
+      render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
+      const input = screen.getByLabelText(/programar en/i);
+      expect(input).toHaveAttribute('min', localInput(new Date()));
+      expect(input.getAttribute('min').slice(0, 10)).toBe('2026-12-10');
+      expect(screen.getByText(/tu hora local/i)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('disables the fieldset and shows a busy state while submitting', async () => {

@@ -109,16 +109,31 @@ class NotificationDeliveryWorkflowImplTest {
     }
 
     @Test
-    @DisplayName("Retry exhaustion marks notification as failed after max attempts when always offline")
-    void retryExhaustionMarksFailed() {
+    @DisplayName("Retry exhaustion marks notification as undelivered when never connected")
+    void retryExhaustionMarksUndelivered() {
         TestPersistDeliveryActivity persistActivity = new TestPersistDeliveryActivity();
         NotificationDeliveryWorkflowImpl workflow = workflow(false,
             new TestPushWebSocketActivity(), persistActivity);
 
         workflow.deliver(input(2));
 
+        assertEquals("undelivered", persistActivity.lastStatus);
+        assertTrue(persistActivity.lastError.contains("no live connection"));
+        assertEquals(2, persistActivity.markSendingCount);
+    }
+
+    @Test
+    @DisplayName("Push failure while connected marks the notification as failed")
+    void pushFailureMarksFailed() {
+        TestPersistDeliveryActivity persistActivity = new TestPersistDeliveryActivity();
+        TestPushWebSocketActivity pushActivity = new TestPushWebSocketActivity();
+        pushActivity.result = false;
+        NotificationDeliveryWorkflowImpl workflow = workflow(true, pushActivity, persistActivity);
+
+        workflow.deliver(input(2));
+
         assertEquals("failed", persistActivity.lastStatus);
-        assertTrue(persistActivity.lastError.contains("max attempts exhausted"));
+        assertTrue(persistActivity.lastError.contains("push failed"));
         assertEquals(2, persistActivity.markSendingCount);
     }
 
@@ -156,6 +171,6 @@ class NotificationDeliveryWorkflowImplTest {
         workflow.deliver(input(1));
 
         assertEquals(1, persistActivity.markSendingCount);
-        assertEquals("failed", persistActivity.lastStatus);
+        assertEquals("undelivered", persistActivity.lastStatus);
     }
 }

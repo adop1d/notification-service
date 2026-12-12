@@ -1,4 +1,4 @@
-export const STATUSES = ['all', 'scheduled', 'sending', 'delivered', 'failed', 'cancelled'];
+export const STATUSES = ['all', 'scheduled', 'sending', 'delivered', 'failed', 'undelivered', 'cancelled'];
 
 const toMillis = (value) => {
   if (value === null || value === undefined || value === '') return null;

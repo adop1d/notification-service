@@ -12,10 +12,12 @@
     "check:bundle": "node scripts/check-bundle-budget.mjs"
   },
   "dependencies": {
+    "@phosphor-icons/react": "^2.1.10",
     "firebase": "^10.14.1",
     "firebaseui": "^6.1.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "sileo": "^0.1.6"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",

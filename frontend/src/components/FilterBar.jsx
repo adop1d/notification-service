@@ -1,8 +1,8 @@
 import { useCallback } from 'react';
 import { STATUSES } from '../filters.js';
-import { statusLabel } from '../copy.js';
+import { useLocale } from '../i18n.jsx';
 
-/* Spanish status/from/to filter controls with active-filter summary,
+/* Localized status/from/to filter controls with active-filter summary,
    clear-all, inline range error, and live visible count. */
 export default function FilterBar({
   filters,
@@ -10,13 +10,15 @@ export default function FilterBar({
   visibleCount,
   onClearAll,
 }) {
+  const { copy } = useLocale();
+
   const filterError = useCallback(() => {
     const from = filters?.from ? new Date(filters.from).getTime() : null;
     const to = filters?.to ? new Date(filters.to).getTime() : null;
     return from !== null && to !== null && from > to
-      ? 'La fecha "Desde" debe ser anterior a la fecha "Hasta"'
+      ? copy.FILTER_RANGE_ERROR
       : null;
-  }, [filters]);
+  }, [filters, copy]);
 
   const activeCount = useCallback(() => {
     return (
@@ -37,9 +39,9 @@ export default function FilterBar({
   const error = filterError();
 
   return (
-    <section className="filter-bar" aria-label="Filtros de actividad">
+    <section className="filter-bar" aria-label={copy.FILTERS_REGION}>
       <div className="filter-bar__group">
-        <label htmlFor="filter-status">Estado</label>
+        <label htmlFor="filter-status">{copy.FILTER_LABEL_STATUS}</label>
         <select
           id="filter-status"
           value={filters?.status || 'all'}
@@ -49,14 +51,14 @@ export default function FilterBar({
         >
           {STATUSES.map((status) => (
             <option key={status} value={status}>
-              {status === 'all' ? 'Todas' : statusLabel(status)}
+              {status === 'all' ? copy.FILTER_STATUS_ALL : copy.statusLabel(status)}
             </option>
           ))}
         </select>
       </div>
 
       <div className="filter-bar__group">
-        <label htmlFor="filter-from">Desde</label>
+        <label htmlFor="filter-from">{copy.FILTER_LABEL_FROM}</label>
         <input
           id="filter-from"
           type="datetime-local"
@@ -66,7 +68,7 @@ export default function FilterBar({
       </div>
 
       <div className="filter-bar__group">
-        <label htmlFor="filter-to">Hasta</label>
+        <label htmlFor="filter-to">{copy.FILTER_LABEL_TO}</label>
         <input
           id="filter-to"
           type="datetime-local"
@@ -80,17 +82,17 @@ export default function FilterBar({
           type="button"
           disabled={!isActive}
           onClick={onClearAll}
-          aria-label="Limpiar filtros"
+          aria-label={copy.FILTER_CLEAR_ALL}
         >
-          Limpiar filtros
+          {copy.FILTER_CLEAR_ALL}
         </button>
       </div>
 
       {isActive && (
         <p className="filter-bar__summary" role="status" aria-live="polite">
-          {visibleCount} resultado{visibleCount !== 1 ? 's' : ''}
+          {copy.resultCount(visibleCount)}
           {filters?.status && filters.status !== 'all'
-            ? ` — ${statusLabel(filters.status)}`
+            ? ` — ${copy.statusLabel(filters.status)}`
             : ''}
         </p>
       )}

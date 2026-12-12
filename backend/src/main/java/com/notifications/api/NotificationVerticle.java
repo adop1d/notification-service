@@ -55,7 +55,7 @@ import java.util.stream.Collectors;
  */
 public class NotificationVerticle extends AbstractVerticle {
 
-    private static final int DEFAULT_MAX_ATTEMPTS = 5;
+    private static final int DEFAULT_MAX_ATTEMPTS = 12;
 
     private final NotificationRepository repository;
     private final WorkflowClient workflowClient;

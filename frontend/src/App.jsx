@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { sileo, Toaster } from 'sileo';
+import 'sileo/styles.css';
 import { configureApi, listNotifications, getNotification, cancelNotification } from './api.js';
 import { applyFilters, rangeError, isFiltering, upsertById } from './filters.js';
 import { configureSocket, useNotificationSocket } from './useNotificationSocket.js';
@@ -7,35 +9,32 @@ import FilterBar from './components/FilterBar.jsx';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
 import ScheduleForm from './components/ScheduleForm.jsx';
 import NotificationList from './components/NotificationList.jsx';
+import Pagination from './components/Pagination.jsx';
 import ConnectionBadge from './components/ConnectionBadge.jsx';
 import AppHeader from './components/AppHeader.jsx';
 import InlineNotice from './components/InlineNotice.jsx';
 import OfflineBanner from './components/OfflineBanner.jsx';
-import {
-  LIST_ERROR_HEADING,
-  SESSION_EXPIRED,
-  ANNOUNCE_CANCELLED,
-  ANNOUNCE_DELIVERED,
-  ANNOUNCE_ERROR_CANCEL,
-  ANNOUNCE_ERROR_CANCEL_DELIVERED,
-  ANNOUNCE_RECONNECTED,
-} from './copy.js';
 import { useAnnouncements } from './useAnnouncements.js';
+import { playDeliveryChime } from './sound.js';
+import { LocaleProvider, useLocale } from './i18n.jsx';
 
 const EMPTY_FILTERS = { status: 'all', from: '', to: '' };
+const PAGE_SIZE = 8;
 
-export default function App({ config }) {
+function Dashboard({ config }) {
   const runtime = config || {
     apiBaseUrl: 'http://localhost:8080',
     wsBaseUrl: 'ws://localhost:8080',
   };
   const { enabled, sub, user, getToken, signOut } = useAuth();
+  const { copy } = useLocale();
   const userId = sub || 'local-user';
   const [notifications, setNotifications] = useState([]);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [listError, setListError] = useState(null);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [page, setPage] = useState(1);
   const [rowStates, setRowStates] = useState({});
   const [cancelTarget, setCancelTarget] = useState(null);
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -85,6 +84,7 @@ export default function App({ config }) {
     setListError(null);
     setSessionExpired(false);
     setHasLoaded(false);
+    setPage(1);
     load(userId);
   }, [userId]);
 
@@ -111,16 +111,23 @@ export default function App({ config }) {
       clearTimeout(highlightTimers.current[next.id]);
       highlightTimers.current[next.id] = setTimeout(() => {
         setHighlights((previous) => {
-          const copy = { ...previous };
-          delete copy[next.id];
-          return copy;
+          const nextHighlights = { ...previous };
+          delete nextHighlights[next.id];
+          return nextHighlights;
         });
       }, 600);
 
       if (next.status === 'delivered') {
-        announce('polite', ANNOUNCE_DELIVERED(next.title || 'Notificación'), `${next.id}:delivered`);
+        announce('polite', copy.ANNOUNCE_DELIVERED(next.title || copy.FALLBACK_NOTIFICATION_TITLE), `${next.id}:delivered`);
+        sileo.success({
+          title: copy.TOAST_DELIVERED,
+          description: next.title || copy.FALLBACK_NOTIFICATION_TITLE,
+          duration: 6000,
+          fill: '#111111',
+        });
+        playDeliveryChime();
       } else if (next.status === 'cancelled') {
-        announce('polite', ANNOUNCE_CANCELLED(next.title || 'Notificación'), `${next.id}:cancelled`);
+        announce('polite', copy.ANNOUNCE_CANCELLED(next.title || copy.FALLBACK_NOTIFICATION_TITLE), `${next.id}:cancelled`);
       }
     },
     () => load(currentUser.current),
@@ -136,7 +143,7 @@ export default function App({ config }) {
     ) {
       announce(
         'polite',
-        ANNOUNCE_RECONNECTED,
+        copy.ANNOUNCE_RECONNECTED,
         `connection:${connectionState.lastConnectedAt}`,
       );
     }
@@ -175,8 +182,10 @@ export default function App({ config }) {
           item.id === notification.id ? { ...item, status: 'cancelled' } : item,
         ),
       );
-      setRowState(notification.id, { notice: 'Notificación cancelada' });
+      setRowState(notification.id, { notice: copy.CANCEL_ROW_NOTICE });
       setCancelTarget(null);
+      // The cancel trigger disappears after success; move focus to the row.
+      document.querySelector(`[data-notification-id="${notification.id}"]`)?.focus();
       return;
     }
 
@@ -186,7 +195,7 @@ export default function App({ config }) {
     }
 
     if (response.status === 400) {
-      setRowState(notification.id, { error: ANNOUNCE_ERROR_CANCEL_DELIVERED });
+      setRowState(notification.id, { error: copy.ANNOUNCE_ERROR_CANCEL_DELIVERED });
       const fresh = await getNotification(notification.id);
       if (fresh.ok) {
         setNotifications((previous) => upsertById(previous, fresh.data));
@@ -195,18 +204,39 @@ export default function App({ config }) {
       return;
     }
 
-    setRowState(notification.id, { error: ANNOUNCE_ERROR_CANCEL });
+    setRowState(notification.id, { error: copy.ANNOUNCE_ERROR_CANCEL });
     setCancelTarget(null);
   };
 
   const filterError = rangeError(filters);
   const visible = applyFilters(notifications, filters);
   const filtersActive = isFiltering(filters);
+  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageStart = (currentPage - 1) * PAGE_SIZE;
+  const pageRows = visible.slice(pageStart, pageStart + PAGE_SIZE);
+
+  const changeFilters = (next) => {
+    setFilters(next);
+    setPage(1);
+  };
+
+  const changePage = (next) => {
+    setPage(next);
+    document.querySelector('.notification-ledger')?.scrollIntoView?.({ block: 'start' });
+  };
 
   return (
     <main id="main-content" className="app" tabIndex={-1}>
-      <a href="#main-content" className="skip-link">
-        Saltar al contenido principal
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById('main-content')?.focus();
+        }}
+      >
+        {copy.SKIP_LINK}
       </a>
       <AppHeader account={user?.email || userId}>
         <ConnectionBadge
@@ -218,8 +248,8 @@ export default function App({ config }) {
       </AppHeader>
 
       <div className="page-head">
-        <h1 className="page-title">Registro de envíos</h1>
-        <p className="page-intro">Programa un envío y sigue su entrega en tiempo real.</p>
+        <h1 className="page-title">{copy.PAGE_TITLE}</h1>
+        <p className="page-intro">{copy.PAGE_INTRO}</p>
       </div>
 
       <div className="live-regions">
@@ -231,7 +261,7 @@ export default function App({ config }) {
         </span>
       </div>
 
-      {sessionExpired && <InlineNotice kind="error">{SESSION_EXPIRED}</InlineNotice>}
+      {sessionExpired && <InlineNotice kind="error">{copy.SESSION_EXPIRED}</InlineNotice>}
       {(!online ||
         connectionState.status === 'reconnecting' ||
         connectionState.status === 'disconnected') && (
@@ -255,35 +285,43 @@ export default function App({ config }) {
         />
 
         <div className="activity">
-          <h2 className="activity__heading">Actividad</h2>
+          <h2 className="activity__heading">{copy.ACTIVITY_HEADING}</h2>
           <FilterBar
             filters={filters}
-            onFilterChange={setFilters}
+            onFilterChange={changeFilters}
             visibleCount={visible.length}
-            onClearAll={() => setFilters(EMPTY_FILTERS)}
+            onClearAll={() => changeFilters(EMPTY_FILTERS)}
           />
           {filterError && <p role="alert" className="error">{filterError}</p>}
 
           {listError && notifications.length > 0 && (
-            <InlineNotice kind="error">{LIST_ERROR_HEADING}</InlineNotice>
+            <InlineNotice kind="error">{copy.LIST_ERROR_HEADING}</InlineNotice>
           )}
           {refreshing && hasLoaded && (
             <span className="sr-only" role="status">
-              Actualizando…
+              {copy.REFRESHING}
             </span>
           )}
 
           <NotificationList
-            notifications={visible}
+            notifications={pageRows}
             loading={!hasLoaded}
             error={notifications.length > 0 ? null : listError}
             filtersActive={filtersActive}
             onRetry={() => load(currentUser.current)}
-            onClearFilters={() => setFilters(EMPTY_FILTERS)}
+            onClearFilters={() => changeFilters(EMPTY_FILTERS)}
             onSchedule={() => document.getElementById('schedule-title')?.focus()}
             onCancel={handleCancel}
             rowStates={rowStates}
             highlightedIds={highlights}
+          />
+          <Pagination
+            page={currentPage}
+            pageCount={pageCount}
+            firstItem={visible.length === 0 ? 0 : pageStart + 1}
+            lastItem={Math.min(pageStart + PAGE_SIZE, visible.length)}
+            total={visible.length}
+            onPageChange={changePage}
           />
         </div>
       </div>
@@ -291,13 +329,22 @@ export default function App({ config }) {
       {cancelTarget && (
         <ConfirmDialog
           open
-          title="¿Cancelar esta notificación?"
-          description={`Se cancelará “${cancelTarget.title}”. Esta acción no se puede deshacer.`}
+          title={copy.DIALOG_CANCEL_TITLE}
+          description={copy.dialogCancelDescription(cancelTarget)}
           onConfirm={() => handleConfirmCancel(cancelTarget)}
           onCancel={() => setCancelTarget(null)}
           busy={rowStates[cancelTarget.id]?.busy}
         />
       )}
     </main>
+  );
+}
+
+export default function App({ config }) {
+  return (
+    <LocaleProvider>
+      <Dashboard config={config} />
+      <Toaster position="top-center" offset={80} />
+    </LocaleProvider>
   );
 }

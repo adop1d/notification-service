@@ -47,6 +47,7 @@ A user reviews scheduled and past notifications, filters them by status and date
 6. **Given** a confirmed cancellation, **When** the request is in flight, **Then** the action shows a busy state and cannot be repeated; on success the item becomes cancelled and the outcome is announced.
 7. **Given** a notification that was already delivered, **When** cancellation is rejected, **Then** the interface explains that delivery is final, refreshes the item's state, and does not show a false success.
 8. **Given** a notification with no delivered time or zero attempts, **When** it is displayed, **Then** the interface uses an explicit Spanish placeholder rather than an empty cell or a misleading zero.
+9. **Given** more notifications than fit on one page, **When** the activity view renders, **Then** it shows one page at a time with a visible page indicator, previous/next actions, and an exact item range, and it does not require endless scrolling to reach older items.
 
 ---
 
@@ -82,10 +83,12 @@ A user can tell at a glance whether live updates are connected, reconnecting, or
 
 1. **Given** the dashboard is open, **When** the live connection is connecting, connected, reconnecting, or disconnected, **Then** the status is shown with text and an icon, not color alone, in Spanish.
 2. **Given** the connection is degraded, **When** the user opens the status detail, **Then** the interface explains what is affected, when the last update occurred, and whether a retry is in progress.
-3. **Given** a delivery arrives while the list is visible, **When** the item is inserted or updated, **Then** it is announced once in a polite live region with its title and new state.
+3. **Given** a delivery arrives while the list is visible, **When** the item is inserted or updated, **Then** it is announced once in a polite live region with its title and new state, a brief top toast repeats the title, and a short chime plays when the browser permits audio.
 4. **Given** the initial list load, **When** existing notifications render, **Then** they are not announced as new deliveries.
 5. **Given** a duplicate or malformed live message, **When** it is received, **Then** the list is not duplicated and the live region is not spammed.
 6. **Given** the connection returns after an interruption, **When** the socket reopens, **Then** the list reconciles to the current state and the user sees a brief confirmation that live updates resumed.
+7. **Given** the schedule form, **When** it renders, **Then** it explains that delivery is live and requires the dashboard to stay open.
+8. **Given** a notification that exhausted its retries, **When** the user reads its status, **Then** "No entregada" means no live connection was ever available and "Fallida" means a push was attempted but failed, and the technical details show the server-provided reason.
 
 ---
 
@@ -106,6 +109,7 @@ A keyboard-only user or screen-reader user can complete scheduling, filtering, i
 5. **Given** a delivery or cancellation outcome, **When** it is announced, **Then** the live region is polite for non-critical updates and assertive only for errors that need immediate attention.
 6. **Given** a 360 px viewport or 200% zoom, **When** the dashboard renders, **Then** no content is clipped, no horizontal scrolling is required for the primary flow, and all actions remain reachable.
 7. **Given** the user prefers reduced motion, **When** the dashboard animates a state change, **Then** non-essential motion is removed and no flow is blocked.
+8. **Given** a 360 px viewport, **When** the header renders, **Then** the product name, account, language and theme controls, and live status remain visible or reachable without horizontal scrolling, and every control keeps a 44 px touch target.
 
 ### User Story 6 - Switch between Spanish and English (Priority: P3)
 
@@ -131,6 +135,7 @@ A user can read and operate the dashboard in Spanish or English and switch langu
 - The user submits twice quickly, retries after a timeout, or loses the network after the server accepted the schedule.
 - Cancellation races with delivery: the server rejects the cancellation as already delivered while the row is still shown as scheduled.
 - The list contains an unknown future status, a missing delivered time, zero attempts, or a missing delivery identifier.
+- The account has dozens of notifications, a very long title or body inside a ledger row, or filters that leave exactly one page, zero pages, or a page that no longer exists after a filter change.
 - The live connection reconnects while the user is mid-filter or mid-cancellation; filters and the confirmation state must not be lost.
 - The session expires during a schedule or cancellation; the user returns to sign-in with a clear explanation and no sensitive draft content is exposed.
 - The runtime configuration is missing, malformed, or points to an insecure endpoint on an HTTPS page.
@@ -145,9 +150,9 @@ A user can read and operate the dashboard in Spanish or English and switch langu
 
 - **FR-001**: The dashboard MUST present a recognizable product identity, one page-level heading, and clearly distinct regions for scheduling, filtering, and notification activity.
 - **FR-002**: The interface MUST use a documented design system for color, typography, spacing, radii, borders, shadows, iconography, and motion; ad-hoc values MUST NOT bypass those tokens.
-- **FR-003**: The interface MUST be light-first and MAY adapt automatically to the operating system's dark preference; if dark mode is offered, both themes MUST meet the same contrast and state requirements, and no manual theme control is required.
+- **FR-003**: The interface MUST be light-first and MUST default to the operating system's dark preference on first visit; it MUST provide a manual light/dark toggle in the header that persists the user's choice across reloads. Both themes MUST meet the same contrast and state requirements.
 - **FR-004**: The layout MUST work from 360 px to 1440 px without horizontal scrolling in the primary flow, with touch targets of at least 44 by 44 pixels for buttons, links, and form controls; inline text links inside prose are exempt.
-- **FR-005**: The interface MUST use locally available or system typography and inline vector icons; it MUST NOT block rendering on an external font or require decorative emoji.
+- **FR-005**: The interface MUST use locally available or system typography and locally bundled vector icons (Phosphor Icons, duotone); it MUST NOT block rendering on an external font, icon font, CDN, or require decorative emoji.
 
 **Scheduling**
 
@@ -199,6 +204,20 @@ A user can read and operate the dashboard in Spanish or English and switch langu
 - **FR-039**: Error messages MUST state what happened, what the user can do, and whether their draft or filters were preserved; destructive confirmations MUST state the effect of the action.
 - **FR-040**: Technical details MUST be available on request but MUST NOT dominate the primary view, and no sensitive notification content, email address, token, or identifier may be written to the browser console or included in a URL.
 
+**Delivery feedback and outcomes**
+
+- **FR-050**: A live delivery MUST also show a brief top-centered toast naming the notification's title; the toast MUST be dismissible or expire within a few seconds and MUST NOT block the list. A short chime MAY play, MUST be silent when audio is unavailable or blocked, and MUST NOT be the only signal.
+- **FR-051**: The scheduling surface MUST state that delivery is live and that the dashboard must stay open to receive the notification.
+- **FR-052**: When the server reports a delivery failure reason, the item's technical details MUST display it; the primary status must stay human-readable.
+- **FR-053**: Terminal delivery outcomes MUST distinguish `undelivered` (no live connection during the whole retry window) from `failed` (a connection existed and the push failed); both labels MUST use text, icon, and color, and the status filter MUST offer both.
+
+**Activity cards, pagination, and header**
+
+- **FR-054**: Each activity item MUST render as one ledger row with a clear hierarchy: title and status together, the message body as a short optional preview, and one footer band carrying the labeled scheduled/delivered times plus the technical disclosure and cancel action. The scheduled and delivered labels MUST carry small decorative duotone icons (clock and check-circle) so the metadata scans without reading every label. Rows MUST share a single white surface separated by 1 px hairlines (no floating cards or inter-row gap) and scan in one pass at 360 px and at desktop widths.
+- **FR-055**: The activity list MUST paginate the filtered results instead of scrolling endlessly. It MUST show the current page, total pages, exact visible item range, and previous/next actions; changing filters or the signed-in user MUST return to the first page; a live update MUST NOT move the user to another page; pagination controls MUST be keyboard operable and announce the new page politely. Below 480 px the range MAY move above the centered controls and align right so it does not read as an orphan below the buttons.
+- **FR-056**: The header MUST present, in one coherent bar, the product name, the account, an explicit Spanish/English switch showing both options, a labeled theme control, the sign-out action when authentication is enabled, and the live-connection status. The order MUST read brand, account and preferences, live status; the healthy live state MUST read without a filled colored chip, and on narrow screens the controls MAY wrap, with theme and sign-out MAY become icon-only with accessible names, but the header MUST NOT overflow or shrink below 44 px touch targets.
+- **FR-057**: On desktop (≥1024 px) the schedule form MUST sit in a compact 320–380 px sidebar beside the activity list instead of spanning the workspace width; the sidebar MUST stay in view while the activity scrolls, with internal scrolling only when the viewport is shorter than the form. Below that width the two regions stack with the form first, and every field keeps its 44 px target.
+
 **Localization**
 
 - **FR-046**: The interface MUST default to Spanish, offer an explicit Spanish/English language switch, update without a page reload, set the document `lang` attribute, and remember the selected language across visits.
@@ -210,7 +229,7 @@ A user can read and operate the dashboard in Spanish or English and switch langu
 
 - **FR-041**: The initial client code required to render the dashboard MUST remain at or below 200 KB gzip-compressed, and the main content MUST appear in under 2.5 seconds on a simulated 4G connection (Lighthouse mobile "Slow 4G" profile), unless a documented justification is approved.
 - **FR-042**: The dashboard MUST preserve the existing runtime configuration mechanism and its secure-endpoint validation, sign-in behavior, request behavior, live-delivery authentication, and local/hosted parity.
-- **FR-043**: The feature MUST NOT change server endpoints, payloads, the API contract, authentication, the live-delivery protocol, infrastructure, or the database.
+- **FR-043**: Except for the approved `undelivered` terminal status and the retry-window change described below, the feature MUST NOT change server endpoints, payloads, authentication, the live-delivery protocol, infrastructure, or the database.
 - **FR-044**: The existing automated tests MUST remain green, and new tests MUST cover loading, empty, filtered-empty, error, offline, live-delivery, cancellation-confirmation, keyboard, and accessibility behavior.
 - **FR-045**: The existing end-to-end flow MUST keep passing locally, including the idempotent duplicate, cancellation before and after delivery, offline reconnection, and Temporal-unavailable scenarios.
 
@@ -221,6 +240,14 @@ A user can read and operate the dashboard in Spanish or English and switch langu
 - **Filter State**: The selected status, start date, end date, and whether the list is currently filtered. It must survive errors and reconnections.
 - **Connection State**: Whether live updates are connecting, connected, reconnecting, or disconnected, plus the last update time and retry status shown to the user.
 - **User Session**: The signed-in identity used by the existing authentication flow. The redesign may display the account and a sign-out action but must not expose tokens or unnecessary personal data.
+
+## Delivery model and roadmap
+
+Delivery is live-only: a notification reaches the browser through the authenticated WebSocket only while the dashboard is open. This is stated in the schedule form so the outcome is predictable.
+
+- **Short term (implemented)**: live delivery updates the list, announces once to assistive technology, shows a top-centered toast with the notification title, and plays a short optional chime. The toast uses the Sileo library (`sileo@0.1.6`) mounted once at the app root. The schedule form explains the dashboard requirement, and technical details show the server's failure reason.
+- **Medium term (implemented)**: exhausted retries are split into `undelivered` when no live connection was ever available and `failed` when a push was attempted. Retries run up to 12 attempts with exponential backoff capped at 30 seconds, roughly a four-minute window. Existing rows keep their stored attempt limit; new rows use the new default.
+- **Long term (deferred to a follow-up spec)**: email or browser push delivery when the dashboard is closed. Candidate implementations are Resend for transactional email and a GCP service for browser push or transport; both integrations may exist, but exactly one transport is active per deployment through configuration, so a notification is never delivered twice. This requires a channel contract, provider credentials, consent handling, Terraform resources, and delivery-status semantics, and is not implemented in this feature.
 
 ## Success Criteria *(mandatory)*
 
@@ -247,22 +274,25 @@ A user can read and operate the dashboard in Spanish or English and switch langu
 
 - The dashboard is private and authenticated; it has no public SEO, landing-page, or content-marketing need. A content-first platform is therefore not justified for this surface.
 - The current frontend platform remains in place, and the redesign is delivered as an incremental, reversible in-place refactor that preserves the existing runtime configuration, authentication, request, and live-delivery behavior.
-- The existing server response shapes are sufficient for the redesign. No new server data field, endpoint, status, or database change is required.
+- The existing server response shapes are sufficient for the redesign. No new endpoint or response field is required; the only server changes are the `undelivered` status and the retry-window default documented in "Delivery model and roadmap".
+- Activity pagination runs in the browser over the existing list response, keeping the endpoint, payload, and chronological ordering unchanged; the page size is a presentation constant.
 - The existing 63 tests describe behavior that must be preserved; tests may be updated only where presentation or copy intentionally changes, and the original behavioral coverage must remain.
-- The dashboard is light-first. Automatic dark mode is included only if it can meet the same contrast and state requirements without adding a manual theme switch or operational complexity.
+- The dashboard follows the operating system theme on first visit and persists an explicit light or dark choice made through the header toggle.
 - Spanish is the default interface language and English is available through an explicit switch (User Story 6). Date, time, number, and status formatting follows the selected language while using the user's local time zone.
 - The existing third-party sign-in widget does not support runtime localization without being replaced. It remains in place, its container is restyled, and all application-owned sign-in copy is Spanish; replacing the widget is a separate future decision outside this feature.
 - System or locally bundled typography is sufficient. No external font, icon font, or blocking third-party stylesheet is required.
+- The visual system is Intercom-inspired as documented in `DESIGN.md`: warm cream canvas, white surfaces, charcoal sans typography, hairline row separators, controlled Fin-orange accent, and Phosphor Icons in the duotone weight. The workspace places a compact schedule sidebar beside the activity surface on desktop and stacks them on narrow screens. This is a visual and composition refresh; semantics, copy, behavior, and the 44 px/contrast requirements are unchanged. Control boundaries use the documented 3:1 `line` token instead of the decorative hairline so inputs remain perceivable.
 - Modern evergreen browsers are supported; the dashboard requires client-side scripting and does not need a no-script fallback.
 - No analytics, tracking, advertising, or experimentation script is added.
 - The existing local stack, authentication-disabled local mode, and hosted environment remain the reference environments.
 
 ## Out of Scope
 
-- Server behavior, endpoints, payloads, API contract, error codes, and data model.
+- Server behavior, endpoints, payloads, API contract, and error codes, except the approved `undelivered` status and retry-window default in "Delivery model and roadmap".
 - Authentication providers, identity configuration, token issuance, and authorization rules.
-- Live-delivery protocol, server-side fan-out, delivery semantics, and durable orchestration.
+- Live-delivery protocol, server-side fan-out, and durable orchestration, except the retry-window and terminal-status changes above.
 - Infrastructure, deployment configuration, containers, edge serving, and CI/CD.
+- Server-side pagination, search, and full-text querying; pagination is a client-side presentation of the existing list.
 - Database schema, migrations, retention, and operational runbooks.
 - A public marketing site, blog, documentation portal, or SEO strategy.
 - A native mobile application or a desktop wrapper.

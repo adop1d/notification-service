@@ -1,4 +1,5 @@
 import { useRef, useEffect, useCallback } from 'react';
+import { useLocale } from '../i18n.jsx';
 
 /* Native <dialog> confirmation with accessible name/description, safe initial
    focus, Tab containment, Escape close, focus return, and a busy/disabled
@@ -11,6 +12,7 @@ export default function ConfirmDialog({
   onCancel,
   busy = false,
 }) {
+  const { copy } = useLocale();
   const dialogRef = useRef(null);
   const confirmRef = useRef(null);
   const cancelRef = useRef(null);
@@ -66,6 +68,8 @@ export default function ConfirmDialog({
       <dialog
         ref={dialogRef}
         className="confirm-dialog"
+        aria-labelledby="confirm-dialog-title"
+        aria-describedby={description ? 'confirm-dialog-description' : undefined}
         open={open}
         onKeyDown={handleKeyDown}
         onCancel={(event) => {
@@ -92,7 +96,7 @@ export default function ConfirmDialog({
                 close();
               }}
             >
-              Conservar
+              {copy.ACTION_KEEP}
             </button>
             <button
               ref={confirmRef}
@@ -104,7 +108,7 @@ export default function ConfirmDialog({
                 close();
               }}
             >
-              {busy ? 'Procesando…' : 'Confirmar'}
+              {busy ? copy.ACTION_PROCESSING : copy.ACTION_CONFIRM}
             </button>
           </div>
         </div>

@@ -226,13 +226,15 @@ describe('US3 States — loading, empty, filtered-empty, error, offline (states.
     };
     act(() => socket.onMessage?.(delivered));
 
-    const row = screen.getByText('Standup').closest('article');
+    const row = document.querySelector('.notification-item');
     await waitFor(() => expect(within(row).getByText('Entregada')).toBeInTheDocument());
     expect(row.className).toMatch(/notification-item--highlight/);
-    expect(screen.getAllByText('Standup')).toHaveLength(1);
+    // One ledger row; the toast repeats the title elsewhere on screen.
+    expect(document.querySelectorAll('.notification-item')).toHaveLength(1);
 
     const polite = document.getElementById('polite-announcements');
     expect(polite).toHaveTextContent('“Standup” entregada.');
+    expect(await screen.findByText('Notificación entregada')).toBeInTheDocument();
   });
 
   it('does not announce the initial list load as a live delivery', async () => {
@@ -254,9 +256,9 @@ describe('US3 States — loading, empty, filtered-empty, error, offline (states.
     act(() => socket.onMessage?.(delivered));
 
     await waitFor(() =>
-      expect(within(screen.getByText('Standup').closest('article')).getByText('Entregada')).toBeInTheDocument(),
+      expect(within(document.querySelector('.notification-item')).getByText('Entregada')).toBeInTheDocument(),
     );
-    expect(screen.getAllByText('Standup')).toHaveLength(1);
+    expect(document.querySelectorAll('.notification-item')).toHaveLength(1);
     const text = document.getElementById('polite-announcements').textContent;
     expect(text.match(/entregada/gi)).toHaveLength(1);
   });
@@ -305,5 +307,37 @@ describe('US3 States — loading, empty, filtered-empty, error, offline (states.
     expect(screen.getByText('Standup')).toBeInTheDocument();
     expect(status).toHaveValue('scheduled');
     expect(auth.signOut).toHaveBeenCalled();
+  });
+
+  it('paginates the activity and returns to page one when filters change', async () => {
+    const rows = Array.from({ length: 9 }, (_, index) => ({
+      ...baseRow,
+      id: `n${index + 1}`,
+      title: `Aviso ${index + 1}`,
+      temporalWorkflowId: `workflow-${index + 1}`,
+    }));
+    seed(rows);
+    render(<App />);
+
+    await screen.findByText('Aviso 1');
+    expect(screen.queryByText('Aviso 9')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Página 1 de 2 · 1–8 de 9',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Página siguiente' }));
+
+    expect(await screen.findByText('Aviso 9')).toBeInTheDocument();
+    expect(screen.queryByText('Aviso 1')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Página 2 de 2 · 9–9 de 9',
+    );
+
+    fireEvent.change(screen.getByLabelText(/estado/i), {
+      target: { value: 'scheduled' },
+    });
+
+    expect(await screen.findByText('Aviso 1')).toBeInTheDocument();
+    expect(screen.queryByText('Aviso 9')).not.toBeInTheDocument();
   });
 });

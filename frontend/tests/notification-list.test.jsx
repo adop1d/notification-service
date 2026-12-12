@@ -85,6 +85,27 @@ describe('NotificationList — ledger español (notification-list.test.jsx)', ()
     expect(within(row).getByText('No disponible')).toBeInTheDocument();
   });
 
+  it('shows the failure reason in technical details', () => {
+    render(
+      <NotificationList
+        {...props}
+        notifications={[
+          {
+            ...baseRow,
+            status: 'undelivered',
+            errorMessage: 'no live connection for 12 attempts',
+          },
+        ]}
+      />,
+    );
+    const row = screen.getByText('Standup').closest('article, section, tr');
+    expect(within(row).getByText('No entregada')).toBeInTheDocument();
+    expect(within(row).getByText('Motivo')).toBeInTheDocument();
+    expect(
+      within(row).getByText('no live connection for 12 attempts'),
+    ).toBeInTheDocument();
+  });
+
   it('offers cancel only for scheduled/sending rows, in Spanish', () => {
     render(
       <NotificationList
@@ -215,7 +236,7 @@ describe('App cancel flow español (notification-list.test.jsx)', () => {
 
     await waitFor(() => expect(screen.getByText(/ya no se puede cancelar|ya se entregó/i)).toBeInTheDocument());
     const row = screen.getByText('Standup').closest('article, section, tr');
-    expect(within(row).getByText(/entregada/i)).toBeInTheDocument();
+    expect(within(row).getByText(/no se puede cancelar/i)).toBeInTheDocument();
     expect(getNotification).toHaveBeenCalledWith('n1');
   });
 });

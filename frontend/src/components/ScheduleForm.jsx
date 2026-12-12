@@ -1,9 +1,16 @@
 import { useRef, useState } from 'react';
 import { scheduleNotification } from '../api.js';
 import InlineNotice from './InlineNotice.jsx';
-import { ANNOUNCE_ERROR_SCHEDULE } from '../copy.js';
+import { useLocale } from '../i18n.jsx';
 
 const MAX_TITLE = 200;
+
+/* Local wall-clock minute for the datetime input. `toISOString()` would emit UTC
+   and block the current local day for users behind UTC. */
+function localInputValue(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 /* Schedule a notification with inline Spanish validation, a local-time hint,
    a 200-character counter, a busy/idempotent submit, and a confirmation that
@@ -11,6 +18,7 @@ const MAX_TITLE = 200;
    failure; the idempotency key is reused across retries and cleared on edit
    and success. */
 export default function ScheduleForm({ userId, onScheduled, onAuthExpired }) {
+  const { copy } = useLocale();
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [scheduledAtLocal, setScheduledAtLocal] = useState('');
@@ -56,23 +64,23 @@ export default function ScheduleForm({ userId, onScheduled, onAuthExpired }) {
     const trimmedTitle = title.trim();
     const trimmedBody = body.trim();
     if (!trimmedTitle || !trimmedBody) {
-      setError('Título y cuerpo son obligatorios');
+      setError(copy.VALIDATION_REQUIRED);
       focusFirstInvalid();
       return;
     }
     if (trimmedTitle.length > MAX_TITLE) {
-      setError(`El título debe tener entre 1 y ${MAX_TITLE} caracteres`);
+      setError(copy.validationTitleLength(MAX_TITLE));
       titleRef.current?.focus();
       return;
     }
     if (!scheduledAtLocal) {
-      setError('La hora programada es obligatoria');
+      setError(copy.VALIDATION_TIME_REQUIRED);
       timeRef.current?.focus();
       return;
     }
     const when = new Date(scheduledAtLocal);
     if (Number.isNaN(when.getTime()) || when.getTime() <= Date.now()) {
-      setError('La hora programada debe ser futura');
+      setError(copy.VALIDATION_TIME_FUTURE);
       timeRef.current?.focus();
       return;
     }
@@ -104,7 +112,7 @@ export default function ScheduleForm({ userId, onScheduled, onAuthExpired }) {
       } else if (response.status === 401) {
         onAuthExpired?.();
       } else {
-        setError(ANNOUNCE_ERROR_SCHEDULE);
+        setError(copy.ANNOUNCE_ERROR_SCHEDULE);
       }
     } finally {
       setSubmitting(false);
@@ -113,50 +121,57 @@ export default function ScheduleForm({ userId, onScheduled, onAuthExpired }) {
 
   return (
     <form className="schedule-form" onSubmit={submit} noValidate>
-      <h2>Programar una notificación</h2>
+      <h2>{copy.SCHEDULE_HEADING}</h2>
+      <p className="schedule-live-hint">{copy.SCHEDULE_LIVE_HINT}</p>
 
-      <label htmlFor="schedule-title">Título</label>
-      <input
-        id="schedule-title"
-        ref={titleRef}
-        value={title}
-        onChange={edit(setTitle)}
-        maxLength={MAX_TITLE}
-        aria-invalid={error && !title.trim() ? 'true' : undefined}
-        aria-describedby="schedule-error"
-      />
-      <span className="char-count">{`${title.length}/${MAX_TITLE}`}</span>
+      <div className="schedule-form__grid">
+        <div className="schedule-form__details">
+          <label htmlFor="schedule-title">{copy.SCHEDULE_TITLE_LABEL}</label>
+          <input
+            id="schedule-title"
+            ref={titleRef}
+            value={title}
+            onChange={edit(setTitle)}
+            maxLength={MAX_TITLE}
+            aria-invalid={error && !title.trim() ? 'true' : undefined}
+            aria-describedby={error ? 'schedule-error' : undefined}
+          />
+          <span className="char-count">{`${title.length}/${MAX_TITLE}`}</span>
 
-      <label htmlFor="schedule-body">Cuerpo</label>
-      <textarea
-        id="schedule-body"
-        ref={bodyRef}
-        value={body}
-        onChange={edit(setBody)}
-        aria-invalid={error && !body.trim() ? 'true' : undefined}
-        aria-describedby="schedule-error"
-      />
+          <label htmlFor="schedule-body">{copy.SCHEDULE_BODY_LABEL}</label>
+          <textarea
+            id="schedule-body"
+            ref={bodyRef}
+            value={body}
+            onChange={edit(setBody)}
+            aria-invalid={error && !body.trim() ? 'true' : undefined}
+            aria-describedby={error ? 'schedule-error' : undefined}
+          />
+        </div>
 
-      <label htmlFor="schedule-at">
-        Programar en (local)
-        <span className="timezone-hint">{'tu hora local'}</span>
-      </label>
-      <input
-        id="schedule-at"
-        ref={timeRef}
-        type="datetime-local"
-        value={scheduledAtLocal}
-        onChange={edit(setScheduledAtLocal)}
-        min={new Date().toISOString().slice(0, 16)}
-        aria-invalid={error && !scheduledAtLocal ? 'true' : undefined}
-        aria-describedby="schedule-error"
-      />
+        <div className="schedule-form__when">
+          <label htmlFor="schedule-at">
+            {copy.SCHEDULE_AT_LABEL}
+            <span className="timezone-hint">{copy.TIMEZONE_HINT}</span>
+          </label>
+          <input
+            id="schedule-at"
+            ref={timeRef}
+            type="datetime-local"
+            value={scheduledAtLocal}
+            onChange={edit(setScheduledAtLocal)}
+            min={localInputValue()}
+            aria-invalid={error && !scheduledAtLocal ? 'true' : undefined}
+            aria-describedby={error ? 'schedule-error' : undefined}
+          />
 
-      <fieldset disabled={submitting}>
-        <button type="submit">
-          {submitting ? 'Programando…' : 'Programar'}
-        </button>
-      </fieldset>
+          <fieldset disabled={submitting}>
+            <button type="submit">
+              {submitting ? copy.SCHEDULE_SUBMITTING : copy.SCHEDULE_SUBMIT}
+            </button>
+          </fieldset>
+        </div>
+      </div>
 
       {error && (
         <p id="schedule-error" role="alert" className="error">
@@ -166,7 +181,7 @@ export default function ScheduleForm({ userId, onScheduled, onAuthExpired }) {
 
       {result && (
         <InlineNotice kind="success">
-          Notificación programada para {result.title}
+          {copy.scheduleSuccess(result.title)}
         </InlineNotice>
       )}
     </form>

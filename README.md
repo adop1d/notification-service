@@ -11,7 +11,7 @@ Servicio de notificaciones programadas con entrega duradera: API REST para progr
 | Real-time delivery | WebSocket + Pub/Sub | Push al navegador con autenticación `bearer`; cada réplica consume su suscripción |
 | Persistence | Cloud SQL PostgreSQL 16 | Notificaciones, presencia, estados e historial de Temporal |
 | Auth | Identity Platform (OIDC) | Bearer en REST y en el handshake WebSocket; ownership por `sub` |
-| Frontend | Vite + vanilla JS + nginx | UI en Cloud Run con configuración runtime (`/config.js`) |
+| Frontend | React 19 + Vite 6 + nginx | UI en Cloud Run con configuración runtime (`/config.js`) |
 | Observability | OpenTelemetry + Cloud Trace/Monitoring + Prometheus/Grafana | Spans, logs redactados, métricas y dashboards |
 | Tests | JUnit / Vitest / Playwright | Unit, frontend y e2e (`node e2e/run.mjs`) |
 | Deploy | Docker Compose · GKE + Cloud Run | Compose local; CI/CD con digests y aprobación de producción |
@@ -36,6 +36,24 @@ Servicios disponibles:
 - Temporal UI: <http://localhost:8082>
 
 Flujo rápido: abre la UI, escribe un `userId`, haz clic en **Apply**, luego programa una notificación unos segundos adelante. La fila pasa de `scheduled` a `delivered` cuando el mensaje WebSocket llega. En local `AUTH_MODE=disabled`; staging y producción usan Identity Platform.
+
+### Entrega en vivo
+
+La entrega requiere el panel abierto: el push viaja por el WebSocket autenticado y no hay correo ni notificación del sistema todavía. Al llegar, la fila se actualiza, aparece un toast arriba con el título y suena un chime corto si el navegador lo permite.
+
+Si nadie está conectado durante la ventana de reintentos, la notificación queda `undelivered` ("No entregada"). Si hubo conexión y el push falló, queda `failed` ("Fallida"). El motivo del servidor aparece en **Detalles técnicos**. Los reintentos son 12 con backoff exponencial topado en 30 s (unos 4 minutos); las filas existentes conservan el límite con el que se crearon.
+
+Entrega por correo o push del navegador queda **diferida a una spec futura**; los candidatos son Resend para correo y un servicio de GCP para push, con un solo transporte activo por despliegue.
+
+### Actividad, paginación y cabecera
+
+La actividad se muestra como una lista de filas unidas por separadores de 1 px (no tarjetas separadas): título y estado juntos, vista corta del cuerpo y un solo pie con las horas etiquetadas (**Programada para** / **Entregada el**) a la izquierda y las acciones a la derecha. Los intentos, el identificador y el motivo de error siguen dentro de **Detalles técnicos**.
+
+En escritorio el formulario ocupa una barra lateral compacta de 320–380 px a la izquierda, se queda visible mientras se desplaza la actividad y solo hace scroll interno si la pantalla es más baja que el formulario. Por debajo de 1024 px se apilan y el formulario vuelve a ocupar el ancho completo.
+
+La lista se pagina de 8 en 8 (solo en el cliente, sin cambios de API): usa las flechas o los números de página, con el rango visible siempre indicado. En pantallas estrechas el rango aparece encima de los controles, alineado a la derecha. Al cambiar filtros o de cuenta vuelve a la página 1; una entrega en vivo no cambia la página.
+
+La cabecera agrupa cuenta, selector **ES / EN**, control de tema con etiqueta (**Claro** / **Oscuro**) y el estado **En vivo**. El estado sano se muestra sin recuadro de color, solo con el icono y el texto. En móvil usa dos filas compactas: marca y estado arriba; cuenta y preferencias abajo, con tema y cierre de sesión solo como iconos con nombre accesible, sin desbordar y sin reducir los objetivos táctiles de 44 px.
 
 ### Configuración y fail-fast
 
@@ -85,10 +103,23 @@ Contrato OpenAPI 3: `specs/004-gcp-production-deployment/contracts/openapi.yaml`
 ```sh
 cd backend && mvn test
 cd frontend && npm test
+cd frontend && npm run build
+cd frontend && npm run check:contrast
+cd frontend && npm run check:bundle
 ```
 
 - Backend: actividades, ramas del workflow y métricas; `mvn test` pasa.
-- Frontend: filtrado, mapeo de errores de API, formulario de scheduling (incluyendo claves de idempotencia), lista de notificaciones y reconexión WebSocket.
+- Frontend: filtrado, mapeo de errores de API, formulario de scheduling (incluyendo claves de idempotencia), lista de notificaciones y reconexión WebSocket. La suite incluye estados, errores, teclado y accesibilidad (axe), además de los tests de idioma y completitud de traducciones. `check:contrast` verifica tokens en claro y oscuro; `check:bundle` exige ≤ 200 KB gzip para la entrada del dashboard.
+
+### Idiomas
+
+La interfaz arranca en español y se cambia a inglés desde el botón del header (`EN` / `ES`), sin recargar.
+
+- Los textos viven en `frontend/src/copy.js`, en `CATALOGUES.es` y `CATALOGUES.en`.
+- Ambos catálogos deben tener exactamente las mismas claves; `translation-completeness.test.jsx` falla si falta una o queda vacía.
+- Para añadir o cambiar una cadena: edita las dos entradas con la misma clave y usa `copy.CLAVE` desde el componente (`useLocale()` de `frontend/src/i18n.jsx`).
+- La preferencia se guarda en `localStorage` (`locale`) y también actualiza `<html lang>` y el título del documento.
+- Las etiquetas del proveedor FirebaseUI siguen en inglés; es la excepción documentada.
 
 ## End-to-end
 
@@ -124,6 +155,7 @@ Runbooks: [alerting](ops/runbooks/alerting.md), [Temporal](ops/runbooks/temporal
 
 ## Documentación
 
+- [DESIGN.md](DESIGN.md) — sistema visual, accesibilidad y evidencia de rendimiento del rediseño
 - [Quickstart](specs/004-gcp-production-deployment/quickstart.md) — despliegue GCP, configuración y validación
 - [Configuration contract](specs/004-gcp-production-deployment/contracts/configuration.md) — variables backend/frontend y reglas de validación
 - [Spec 004](specs/004-gcp-production-deployment/spec.md) · [Plan](specs/004-gcp-production-deployment/plan.md) · [Tasks](specs/004-gcp-production-deployment/tasks.md)

@@ -8,6 +8,22 @@
       name="description"
       content="Panel privado de notificaciones: programa envíos y sigue su entrega en tiempo real."
     />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('theme');
+          if (stored === 'light' || stored === 'dark') {
+            document.documentElement.dataset.theme = stored;
+            return;
+          }
+        } catch (error) {}
+        document.documentElement.dataset.theme = window.matchMedia(
+          '(prefers-color-scheme: dark)',
+        ).matches
+          ? 'dark'
+          : 'light';
+      })();
+    </script>
     <script src="/config.js"></script>
   </head>
   <body>

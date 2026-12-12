@@ -48,7 +48,7 @@ public class PersistDeliveryActivity implements PersistDeliveryActivityIntf {
             .toCompletionStage()
             .toCompletableFuture()
             .join();
-        if ("failed".equals(status) || "cancelled".equals(status)) {
+        if ("failed".equals(status) || "undelivered".equals(status) || "cancelled".equals(status)) {
             MetricsRegistry.instance().incrementNotifications(status);
         }
         log.info(status, "notificationId", notificationId, "error", errorMessage);

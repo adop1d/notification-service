@@ -20,5 +20,6 @@ class RetryWithBackoffActivityTest {
         assertEquals(400L, activity.calculateBackoffMs(3));
         assertEquals(800L, activity.calculateBackoffMs(4));
         assertEquals(1600L, activity.calculateBackoffMs(5));
+        assertEquals(30_000L, activity.calculateBackoffMs(20), "Backoff is capped at 30 s");
     }
 }

@@ -89,7 +89,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [scheduled, sending, delivered, failed, cancelled]
+            enum: [scheduled, sending, delivered, failed, undelivered, cancelled]
         - name: from
           in: query
           schema:
@@ -298,7 +298,7 @@ components:
           format: date-time
         status:
           type: string
-          enum: [scheduled, sending, delivered, failed, cancelled]
+          enum: [scheduled, sending, delivered, failed, undelivered, cancelled]
         channel:
           type: string
         attempts:
