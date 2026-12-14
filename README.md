@@ -138,6 +138,22 @@ node e2e/run.mjs
 
 El runner cubre: happy path, duplicados idempotentes, cancel antes y después de la entrega, offline-then-reconnect y comportamiento con Temporal no disponible. Imprime `E2E PASS` o `E2E FAIL: <reason>` y sale con código no-cero en fallo. `--break-delivery` programa una notificación, detiene el backend y espera que la entrega falle (exit 1).
 
+### Web push
+
+El escenario de push necesita un proyecto FCM real y Playwright:
+
+```sh
+npm install --prefix e2e
+E2E_FCM_PROJECT_ID=... E2E_FCM_VAPID_PUBLIC_KEY=... \
+E2E_FIREBASE_API_KEY=... E2E_FIREBASE_APP_ID=... \
+E2E_FIREBASE_MESSAGING_SENDER_ID=... E2E_TOKEN=... \
+node e2e/push.mjs
+```
+
+Registra el token, programa un envío `webpush`, cierra la página, comprueba que
+el service worker muestra una sola notificación y que los logs no contienen el
+token ni el cuerpo. Sin configuración FCM el escenario se salta con un aviso.
+
 ## Kubernetes y producción
 
 El despliegue de producción usa GKE para API, worker, Temporal y el collector,

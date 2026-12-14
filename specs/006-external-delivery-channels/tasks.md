@@ -236,7 +236,7 @@ Existing layout is retained: `backend/` (Java 21/Maven/Vert.x), `frontend/` (Rea
 - [ ] T087 [P] Run `terraform fmt -check`, `terraform validate`, and `terraform plan` in `infra/envs/staging/` and `infra/envs/production/`; confirm no secret value appears in the plan
 - [X] T088 [P] Run `kubeconform` and the policy checks on `k8s/`; confirm the API/worker env split and no broad secret grant
 - [ ] T089 Verify the channel check constraint and destination table on a restored staging backup; document the migration duration and lock behavior in `ops/runbooks/external-delivery.md`
-- [ ] T090 Add a replay test in `backend/src/test/java/com/notifications/temporal/WorkflowReplayTest.java` using a pre-change Temporal history: old executions still deliver over WebSocket and new external executions use the versioned branch
+- [X] T090 Add a replay test in `backend/src/test/java/com/notifications/temporal/WorkflowReplayTest.java` using a pre-change Temporal history: old executions still deliver over WebSocket and new external executions use the versioned branch
 - [X] T091 Update `README.md` and `DESIGN.md` with the channel contract, provider selection, destination consent, error codes, and the "acceptance ≠ inbox/display" boundary
 - [X] T092 Update `specs/004-gcp-production-deployment/contracts/configuration.md` references through the new spec only; do not rewrite 004 artifacts
 - [X] T093 Record release evidence in `specs/006-external-delivery-channels/` (drill date, provider, environment, test results, logs scan, rollback result); do not include secrets or personal data

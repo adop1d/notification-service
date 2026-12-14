@@ -5,8 +5,8 @@ channels; no staging or production mutation was performed in this workspace.
 
 ## Automated results
 
-- `backend/`: `mvn test` — BUILD SUCCESS, 169 tests, 0 failures, 0 errors
-  (1 replay fixture skipped until the first external send is captured).
+- `backend/`: `mvn test` — BUILD SUCCESS, 169 tests, 0 failures, 0 errors,
+  0 skipped (both replay fixtures present).
 - `frontend/`: `npm test` — 22 files, 170 tests, all passed.
 - New backend suites: provider request/error mapping (Resend, FCM), destination
   repository and migration, exactly-once terminal writes, workflow external
@@ -18,8 +18,13 @@ channels; no staging or production mutation was performed in this workspace.
   duplicate suppression.
 - Terraform envs now declare provider/sender/VAPID variables and expose the
   non-secret backend settings; FCM public config is passed to Cloud Run.
-- `WorkflowReplayTest` replays the captured WebSocket history; the external
-  fixture is still skipped until the first external execution is captured.
+- `WorkflowReplayTest` replays a real pre-change WebSocket history and a
+  generated external-branch history.
+- `e2e/push.mjs` covers register → schedule → close → one display → log
+  assertions; it skips without a real FCM web app. `e2e/package.json` pins the
+  Playwright/ws dependencies.
+- `ops/scripts/terraform-plan.sh` and `ops/scripts/check-migration.sh` wrap the
+  T087 and T089 checks.
 - `tofu fmt -check -recursive infra/` and `tofu validate` pass in both envs
   (OpenTofu used because the Terraform binary download is blocked here).
 - Rendered kustomize overlays pass `kubeconform -strict`, `conftest verify`
@@ -35,14 +40,14 @@ channels; no staging or production mutation was performed in this workspace.
 
 ## Not executed here (requires infrastructure)
 
+- Web-push E2E (T054): the scenario exists, but executing it needs a real FCM
+  web app, VAPID key, browser, and a test user token.
 - Staging drill `none` → provider → success → `none` (T074) and the E2E/soak
   suite (T086).
-- `terraform plan` (T087): fmt/validate pass, but a plan needs the GCS state
-  bucket and GCP credentials, which are not present here.
-- Restored-backup migration timing (T089).
-- External Temporal history replay (T090): the WebSocket fixture is captured
-  and replays deterministically; capture `external-v1.json` after the first
-  successful external send.
+- `terraform plan` (T087): fmt/validate pass; use
+  `ops/scripts/terraform-plan.sh` with GCP credentials and `TF_STATE_BUCKET`.
+- Restored-backup migration timing (T089): use `ops/scripts/check-migration.sh`
+  with the restored `DATABASE_URL`.
 
 `kubeconform` (rendered overlays), `conftest verify`, and overlay rendering
 (T088) were executed here and passed.

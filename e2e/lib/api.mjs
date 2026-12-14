@@ -47,6 +47,20 @@ export function cancel(id) {
   return request(`/api/v1/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
+export function putWebPush(userId, token) {
+  return request('/api/v1/delivery-destinations/webpush', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId, token, consent: true }),
+  });
+}
+
+export function deleteWebPush(userId) {
+  return request(`/api/v1/delivery-destinations/webpush?userId=${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function health() {
   const response = await fetch(`${baseUrl}/health`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
