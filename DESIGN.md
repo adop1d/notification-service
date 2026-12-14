@@ -275,6 +275,14 @@ The label is always present in text next to the icon. Labels use sentence case, 
 - Helper text and character count in muted 12 px.
 - Submit is full width, charcoal, white text, 44 px.
 - Validation: red border + red text + `aria-describedby`; first invalid field receives focus.
+- A delivery-channel select appears only when the user has an active external destination; otherwise the form schedules `websocket` and explains that delivery needs the panel open.
+
+### 5.4a Delivery preferences
+
+- Sits above the schedule form as a compact card with one heading, a muted intro, and one row per channel.
+- Each row shows the channel name, the masked destination (`a***@example.com`, `***last6`), and a single 44 px enable/disable button; disabled buttons carry the reason in helper text or `title`.
+- Email opt-in requires the verified identity and is never a free-form recipient field. Push opt-in explains the browser permission prompt and stays disabled when the deployment has no public FCM config.
+- Failures use the same red inline alert and stable copy as the rest of the form; no raw provider response or full address is rendered.
 
 ### 5.5 Filters
 
@@ -289,7 +297,7 @@ The label is always present in text next to the icon. Labels use sentence case, 
   1. Title and status chip on one row (status chip trailing; wraps under the title only when needed).
   2. Optional body preview: two-line clamp, muted, never the full body on the row.
   3. One footer band above a hairline: metadata on the leading edge and actions on the trailing edge.
-  4. Metadata is inline and labeled: a small duotone clock before "Programada para" plus local date/time; a duotone check-circle before "Entregada el" plus local date/time when present. Mono, tabular numerals; icons are decorative and must not replace the labels.
+  4. Metadata starts with the channel label, then inline labeled values: a small duotone clock before "Programada para" plus local date/time; a duotone check-circle before "Entregada el" plus local date/time when present. Mono, tabular numerals; icons are decorative and must not replace the labels.
   5. Actions are the "Detalles técnicos" disclosure followed by cancel; they wrap below the metadata on narrow screens.
 - Padding 16 px (20 px at ≥640 px); row minimum content width 0; long unbroken titles and bodies wrap instead of scrolling.
 - Cancel is a red ghost button with `danger-soft` hover; it remains 44 px.

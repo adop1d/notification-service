@@ -37,9 +37,13 @@ Servicios disponibles:
 
 Flujo rápido: abre la UI, escribe un `userId`, haz clic en **Apply**, luego programa una notificación unos segundos adelante. La fila pasa de `scheduled` a `delivered` cuando el mensaje WebSocket llega. En local `AUTH_MODE=disabled`; staging y producción usan Identity Platform.
 
-### Entrega en vivo
+### Entrega en vivo y canales externos
 
-La entrega requiere el panel abierto: el push viaja por el WebSocket autenticado y no hay correo ni notificación del sistema todavía. Al llegar, la fila se actualiza, aparece un toast arriba con el título y suena un chime corto si el navegador lo permite.
+El canal `websocket` requiere el panel abierto: el push viaja por el WebSocket autenticado. Al llegar, la fila se actualiza, aparece un toast arriba con el título y suena un chime corto si el navegador lo permite.
+
+Los canales `email` y `webpush` se entregan por un proveedor externo y funcionan con el panel cerrado. El usuario debe dar consentimiento antes de programar; el correo solo puede ser el verificado en su identidad (nunca un destinatario libre) y el token push se registra desde el navegador. `EXTERNAL_DELIVERY_PROVIDER` elige exactamente un proveedor (`none`, `resend` o `fcm`); `none` es el valor local por defecto y rechaza esos canales con `channel_not_active`. No hay fallback entre proveedores ni al WebSocket.
+
+`delivered` significa que el proveedor aceptó el mensaje: no garantiza que quedara en la bandeja o que el sistema operativo lo mostrara. Los errores externos se exponen como códigos estables (`consent_required`, `destination_unverified`, `provider_rejected`, `provider_unavailable`, …) sin cuerpo crudo del proveedor ni datos personales.
 
 Si nadie está conectado durante la ventana de reintentos, la notificación queda `undelivered` ("No entregada"). Si hubo conexión y el push falló, queda `failed` ("Fallida"). El motivo del servidor aparece en **Detalles técnicos**. Los reintentos son 12 con backoff exponencial topado en 30 s (unos 4 minutos); las filas existentes conservan el límite con el que se crearon.
 
@@ -78,7 +82,7 @@ docker compose -f docker-compose.yml -f docker-compose.observability.yml up -d -
 - Prometheus: <http://localhost:9090> (scrapea `/metrics` del backend)
 - Grafana: <http://localhost:3001> — dashboard **Scheduled Notifications**
 
-Métricas: `notifications_total{status}`, `notification_delivery_latency_seconds` (histogram), `websocket_connections_active`, `event_loop_lag_seconds`.
+Métricas: `notifications_total{status}`, `notification_delivery_latency_seconds` (histogram), `websocket_connections_active`, `event_loop_lag_seconds`, y para canales externos `notification_external_delivery_total{channel,provider,outcome,error_code}`, `notification_external_delivery_latency_seconds`, `notification_destination_invalid_total{channel,reason}`. Las alertas están en `k8s/observability/prometheus-rules.yaml` y el runbook en `ops/runbooks/external-delivery.md`.
 
 ## API
 
@@ -89,14 +93,17 @@ Métricas: `notifications_total{status}`, `notification_delivery_latency_seconds
 | `GET` | `/api/v1/notifications/:id` | Detalle de una notificación |
 | `DELETE` | `/api/v1/notifications/:id` | Cancela una notificación programada |
 | `GET` | `/api/v1/notifications/stats` | Estadísticas agregadas por estado |
+| `GET` | `/api/v1/delivery-destinations` | Destinos activos del usuario, con pistas enmascaradas |
+| `PUT`/`DELETE` | `/api/v1/delivery-destinations/email` | Alta/baja del consentimiento de correo verificado |
+| `PUT`/`DELETE` | `/api/v1/delivery-destinations/webpush` | Alta/baja del token push del navegador |
 | `GET` | `/ws/notifications?userId=` | WebSocket de entrega; requiere subprotocolo `bearer,<token>` y `userId` igual al `sub` |
 
 Con autenticación activa, REST exige `Authorization: Bearer <token>` y el WebSocket
 el subprotocolo `bearer`. Un `userId` ajeno responde `403`; un recurso de otro
 usuario responde `404`; los límites responden `429` con `Retry-After`.
 
-Contrato OpenAPI 3: `specs/004-gcp-production-deployment/contracts/openapi.yaml`
-(copia servida en `/api/v1/openapi.yaml`).
+Contrato OpenAPI 3: `specs/006-external-delivery-channels/contracts/openapi.delta.yaml`
+sobre `specs/004-gcp-production-deployment/contracts/openapi.yaml` (copia servida en `/api/v1/openapi.yaml`, versión 1.3.0).
 
 ## Tests
 
@@ -157,7 +164,8 @@ Runbooks: [alerting](ops/runbooks/alerting.md), [Temporal](ops/runbooks/temporal
 
 - [DESIGN.md](DESIGN.md) — sistema visual, accesibilidad y evidencia de rendimiento del rediseño
 - [Quickstart](specs/004-gcp-production-deployment/quickstart.md) — despliegue GCP, configuración y validación
-- [Configuration contract](specs/004-gcp-production-deployment/contracts/configuration.md) — variables backend/frontend y reglas de validación
+- [Configuration contract](specs/004-gcp-production-deployment/contracts/configuration.md) — base 004; los canales externos y sus variables se documentan en [Spec 006](specs/006-external-delivery-channels/spec.md)
+- [Runbook de canales externos](ops/runbooks/external-delivery.md) — activación, canary, drenaje y rollback
 - [Spec 005](specs/005-frontend-redesign/spec.md) · [Plan](specs/005-frontend-redesign/plan.md) · [Tasks](specs/005-frontend-redesign/tasks.md) — rediseño, paginación, cabecera, entrega en vivo y estados de resultado
 - [Spec 004](specs/004-gcp-production-deployment/spec.md) · [Plan](specs/004-gcp-production-deployment/plan.md) · [Tasks](specs/004-gcp-production-deployment/tasks.md)
 - [Quickstart legacy](specs/003-release-readiness/quickstart.md) — flujos detallados y salida esperada
