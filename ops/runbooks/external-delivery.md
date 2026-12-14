@@ -19,6 +19,9 @@ worker, then the API, and verify. The default is always `none`.
 frontend. Provider-specific secrets that are unused under `none` warn but do
 not fail startup.
 
+Tasks that need real staging, FCM, or database access are collected in
+[`external-delivery-pending.md`](./external-delivery-pending.md).
+
 Switching providers is a config change plus a rolling restart. The workflow
 uses the provider active when it runs, never a fallback provider or WebSocket.
 
