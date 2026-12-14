@@ -8,6 +8,12 @@ description: "Task list for External Delivery Channels"
 
 **Prerequisites**: [spec.md](spec.md), [plan.md](plan.md), [data-model.md](data-model.md), [contracts/openapi.delta.yaml](contracts/openapi.delta.yaml)
 
+**Development status**: closed 2026-12-13. Implementation, tests, and local
+verification are complete. T054, T074, T086, T087, and T089 stay open because
+they require real infrastructure; run them with
+[`ops/runbooks/external-delivery-pending.md`](../../ops/runbooks/external-delivery-pending.md).
+The feature is dormant until those validations run; it is not formally archived.
+
 **Tests**: REQUIRED. Constitution Principle II (Test-First) is non-negotiable: write the listed test first, see it fail, then implement. No task is complete while `mvn test` or `npm test` is red.
 
 **Test approval gate**: implementation tasks in a phase MUST NOT start until the user has explicitly approved that phase's test cases at its `TEST APPROVAL GATE` task. The gate is a real task, not a comment: record the approver and date in this file. A phase with no gate has no test-first work.

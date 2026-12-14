@@ -3,9 +3,15 @@
 Date: 2026-12-13. Scope: local/CI verification of the additive delivery
 channels; no staging or production mutation was performed in this workspace.
 
+Development phase closed 2026-12-13: implementation, tests, and local
+verification are complete. Operational acceptance remains open for T054, T074,
+T086, T087, and T089, which need real infrastructure. Follow
+`ops/runbooks/external-delivery-pending.md` when it exists; the feature stays
+dormant, not archived, until those checks pass.
+
 ## Automated results
 
-- `backend/`: `mvn test` — BUILD SUCCESS, 169 tests, 0 failures, 0 errors,
+- `backend/`: `mvn test` — BUILD SUCCESS, 170 tests, 0 failures, 0 errors,
   0 skipped (both replay fixtures present).
 - `frontend/`: `npm test` — 22 files, 170 tests, all passed.
 - New backend suites: provider request/error mapping (Resend, FCM), destination
