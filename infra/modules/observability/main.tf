@@ -65,7 +65,7 @@ resource "google_monitoring_alert_policy" "error_rate" {
   display_name          = "Notifications ${var.environment} error rate"
   combiner              = "OR"
   notification_channels = var.notification_channels
-  labels                = local.alert_labels
+  user_labels           = local.alert_labels
 
   conditions {
     display_name = "More than 10 errors in 5 minutes"
@@ -90,7 +90,7 @@ resource "google_monitoring_alert_policy" "latency" {
   display_name          = "Notifications ${var.environment} delivery latency"
   combiner              = "OR"
   notification_channels = var.notification_channels
-  labels                = local.alert_labels
+  user_labels           = local.alert_labels
 
   conditions {
     display_name = "p95 delivery latency above 10 seconds"
@@ -114,7 +114,7 @@ resource "google_monitoring_alert_policy" "queue_depth" {
   display_name          = "Notifications ${var.environment} undelivered messages"
   combiner              = "OR"
   notification_channels = var.notification_channels
-  labels                = local.alert_labels
+  user_labels           = local.alert_labels
 
   conditions {
     display_name = "Per-replica subscription backlog above 100"
@@ -137,7 +137,7 @@ resource "google_monitoring_alert_policy" "delivery_failures" {
   display_name          = "Notifications ${var.environment} delivery failures"
   combiner              = "OR"
   notification_channels = var.notification_channels
-  labels                = local.alert_labels
+  user_labels           = local.alert_labels
 
   conditions {
     display_name = "More than 5 delivery failures in 10 minutes"
@@ -187,7 +187,7 @@ resource "google_monitoring_alert_policy" "availability" {
   project               = var.project_id
   display_name          = "notifications-${var.environment}-availability-slo"
   combiner              = "OR"
-  labels                = local.alert_labels
+  user_labels           = local.alert_labels
   notification_channels = var.notification_channels
 
   conditions {
@@ -210,7 +210,7 @@ resource "google_monitoring_alert_policy" "delivery_p95_slo" {
   project               = var.project_id
   display_name          = "notifications-${var.environment}-delivery-p95-slo"
   combiner              = "OR"
-  labels                = local.alert_labels
+  user_labels           = local.alert_labels
   notification_channels = var.notification_channels
 
   conditions {
@@ -234,7 +234,7 @@ resource "google_monitoring_alert_policy" "certificate_expiry" {
   project               = var.project_id
   display_name          = "notifications-${var.environment}-certificate-expiry"
   combiner              = "OR"
-  labels                = local.alert_labels
+  user_labels           = local.alert_labels
   notification_channels = var.notification_channels
 
   conditions {
@@ -257,7 +257,7 @@ resource "google_monitoring_alert_policy" "database_saturation" {
   project               = var.project_id
   display_name          = "notifications-${var.environment}-database-saturation"
   combiner              = "OR"
-  labels                = local.alert_labels
+  user_labels           = local.alert_labels
   notification_channels = var.notification_channels
 
   conditions {
@@ -280,7 +280,7 @@ resource "google_monitoring_alert_policy" "pubsub_age" {
   project               = var.project_id
   display_name          = "notifications-${var.environment}-pubsub-oldest-unacked"
   combiner              = "OR"
-  labels                = local.alert_labels
+  user_labels           = local.alert_labels
   notification_channels = var.notification_channels
 
   conditions {
@@ -303,7 +303,7 @@ resource "google_monitoring_alert_policy" "event_loop_lag" {
   project               = var.project_id
   display_name          = "notifications-${var.environment}-event-loop-lag"
   combiner              = "OR"
-  labels                = local.alert_labels
+  user_labels           = local.alert_labels
   notification_channels = var.notification_channels
 
   conditions {
@@ -329,7 +329,7 @@ resource "google_monitoring_alert_policy" "delivery_success_slo" {
   project               = var.project_id
   display_name          = "notifications-${var.environment}-delivery-success-slo"
   combiner              = "OR"
-  labels                = local.alert_labels
+  user_labels           = local.alert_labels
   notification_channels = var.notification_channels
 
   conditions {

@@ -37,3 +37,8 @@ output "workload_service_accounts" {
 output "temporal_db_host" {
   value = module.cloudsql.temporal_private_ip
 }
+
+output "backend_external_delivery" {
+  description = "Non-secret external delivery settings the operator mirrors into the notifications ConfigMap."
+  value       = local.backend_external_delivery
+}

@@ -1,0 +1,47 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: notification-external-delivery
+  namespace: notifications
+spec:
+  groups:
+    - name: notification-external-delivery
+      rules:
+        - alert: ExternalDeliveryFailureRatio
+          expr: |
+            sum(rate(notification_external_delivery_total{outcome="failed"}[10m]))
+              /
+            clamp_min(sum(rate(notification_external_delivery_total[10m])), 0.001) > 0.05
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: External delivery failures above 5% for 10 minutes.
+            runbook: ops/runbooks/external-delivery.md
+        - alert: ExternalDeliveryProviderAuthFailed
+          expr: increase(notification_external_delivery_total{error_code="provider_auth_failed"}[5m]) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: Provider credentials were rejected.
+            runbook: ops/runbooks/external-delivery.md
+        - alert: ExternalDestinationInvalidSpike
+          expr: increase(notification_destination_invalid_total[15m]) > 5
+          labels:
+            severity: warning
+          annotations:
+            summary: Destination invalidations are spiking.
+            runbook: ops/runbooks/external-delivery.md
+        - alert: ExternalDeliveryLatencyHigh
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le, channel, provider) (
+                rate(notification_external_delivery_latency_seconds_bucket[10m])
+              )
+            ) > 10
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: External delivery p95 above 10 seconds.
+            runbook: ops/runbooks/external-delivery.md

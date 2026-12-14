@@ -13,7 +13,6 @@ resource "google_compute_network" "vpc" {
   name                    = "notifications-${var.environment}"
   auto_create_subnetworks = false
   routing_mode            = "REGIONAL"
-  labels                  = var.labels
 }
 
 resource "google_compute_subnetwork" "gke" {
@@ -23,7 +22,6 @@ resource "google_compute_subnetwork" "gke" {
   network                  = google_compute_network.vpc.id
   ip_cidr_range            = var.subnet_cidr
   private_ip_google_access = true
-  labels                   = var.labels
 
   secondary_ip_range {
     range_name    = "pods"

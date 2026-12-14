@@ -25,6 +25,13 @@ jobs:
       - name: Unit, integration, and config-fixture tests
         working-directory: backend
         run: mvn -B verify
+      - name: PII scan of test logs
+        working-directory: backend
+        run: |
+          if grep -RInE 'Bearer [A-Za-z0-9._-]{20,}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|device-token' target/surefire-reports; then
+            echo "PII or credentials leaked into test logs" >&2
+            exit 1
+          fi
 
   frontend:
     runs-on: ubuntu-latest
@@ -119,6 +126,14 @@ jobs:
           docker run --rm -v "$PWD:/repo" -w /repo \
             registry.k8s.io/kustomize/kustomize:v5.4.3 \
             build k8s/overlays/production >/dev/null
+      - name: Provider secret stays on the worker
+        run: |
+          grep -q "notifications-provider-secret" k8s/base/backend-worker-deployment.yaml
+          if grep -q "notifications-provider-secret" k8s/base/backend-api-deployment.yaml; then
+            echo "API must not mount the provider secret" >&2
+            exit 1
+          fi
+          grep -q "EXTERNAL_DELIVERY_PROVIDER" k8s/base/configmap.yaml
 
   workflow-lint:
     runs-on: ubuntu-latest

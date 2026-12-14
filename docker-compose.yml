@@ -52,6 +52,7 @@ services:
       SERVICE_ROLE: all
       DELIVERY_TRANSPORT: inmemory
       AUTH_MODE: disabled
+      EXTERNAL_DELIVERY_PROVIDER: none
       TEMPORAL_ADDRESS: temporal:7233
       POSTGRES_URL: jdbc:postgresql://postgres:5432/notifications?sslmode=disable
       POSTGRES_USER: notifications

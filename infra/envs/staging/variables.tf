@@ -44,6 +44,41 @@ variable "notification_channels" {
   default = []
 }
 
+variable "external_delivery_provider" {
+  description = "External delivery provider: none, resend, or fcm. Activation is config plus a backend rollout."
+  type        = string
+  default     = "none"
+
+  validation {
+    condition     = contains(["none", "resend", "fcm"], var.external_delivery_provider)
+    error_message = "external_delivery_provider must be none, resend, or fcm."
+  }
+}
+
+variable "email_from_address" {
+  description = "Sender address for email delivery. Must be verified in Resend when provider=resend."
+  type        = string
+  default     = ""
+}
+
+variable "email_from_name" {
+  description = "Sender display name for email delivery."
+  type        = string
+  default     = "Notifications"
+}
+
+variable "email_reply_to" {
+  description = "Optional Reply-To address for email delivery."
+  type        = string
+  default     = ""
+}
+
+variable "fcm_vapid_public_key" {
+  description = "Public VAPID key served to the frontend when provider=fcm. Never a private key."
+  type        = string
+  default     = ""
+}
+
 variable "monthly_budget_usd" {
   type    = number
   default = 150

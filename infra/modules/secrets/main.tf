@@ -39,14 +39,16 @@ resource "google_secret_manager_secret" "secret" {
 }
 
 locals {
-  all_secret_ids = toset(concat(keys(var.secret_values), var.empty_secret_ids))
+  all_secret_ids         = toset(concat(nonsensitive(keys(var.secret_values)), var.empty_secret_ids))
+  worker_only_secret_ids = toset(["notifications-resend-api-key"])
+  api_secret_ids         = setsubtract(local.all_secret_ids, local.worker_only_secret_ids)
 }
 
 resource "google_secret_manager_secret_version" "version" {
-  for_each = var.secret_values
+  for_each = toset(nonsensitive(keys(var.secret_values)))
 
   secret      = google_secret_manager_secret.secret[each.key].id
-  secret_data = each.value
+  secret_data = var.secret_values[each.key]
 }
 
 resource "google_secret_manager_secret_iam_member" "eso" {
@@ -59,7 +61,7 @@ resource "google_secret_manager_secret_iam_member" "eso" {
 }
 
 resource "google_secret_manager_secret_iam_member" "api" {
-  for_each = local.all_secret_ids
+  for_each = local.api_secret_ids
 
   project   = var.project_id
   secret_id = google_secret_manager_secret.secret[each.key].secret_id
@@ -74,6 +76,13 @@ resource "google_secret_manager_secret_iam_member" "worker" {
   secret_id = google_secret_manager_secret.secret[each.key].secret_id
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.worker.email}"
+}
+
+# The worker resolves the current verified email through Identity Platform.
+resource "google_project_iam_member" "worker_identity_viewer" {
+  project = var.project_id
+  role    = "roles/identitytoolkit.viewer"
+  member  = "serviceAccount:${google_service_account.worker.email}"
 }
 
 # The E2E test-user password is seeded out of band. Only the CI deployer can

@@ -4,3 +4,4 @@ kind: Kustomization
 resources:
   - otel-collector.yaml
   - servicemonitor.yaml
+  - prometheus-rules.yaml

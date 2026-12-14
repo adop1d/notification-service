@@ -5,6 +5,7 @@ metadata:
   namespace: notifications
 data:
   APP_ENV: "production"
+  EXTERNAL_DELIVERY_PROVIDER: "none"
   AUTH_ISSUER: "https://securetoken.google.com/notifications-production"
   AUTH_AUDIENCE: "notifications-production"
   CORS_ALLOWED_ORIGINS: "https://app.production.example.com"

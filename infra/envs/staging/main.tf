@@ -7,6 +7,18 @@ locals {
   }
   app_domain = "app.${local.environment}.${var.base_domain}"
   api_domain = "api.${local.environment}.${var.base_domain}"
+  fcm_frontend = var.external_delivery_provider == "fcm" ? {
+    FCM_PROJECT_ID       = module.fcm.project_id
+    FCM_VAPID_PUBLIC_KEY = var.fcm_vapid_public_key
+  } : {}
+  backend_external_delivery = {
+    provider             = var.external_delivery_provider
+    email_from_address   = var.email_from_address
+    email_from_name      = var.email_from_name
+    email_reply_to       = var.email_reply_to
+    fcm_project_id       = module.fcm.project_id
+    fcm_vapid_public_key = var.fcm_vapid_public_key
+  }
 }
 
 module "network" {
@@ -84,6 +96,7 @@ module "secrets" {
     "notifications-google-oauth-client-secret",
     "notifications-github-oauth-client-secret",
     "notifications-e2e-user-password",
+    "notifications-resend-api-key",
   ]
 
   deployer_service_account = var.deployer_service_account
@@ -95,6 +108,13 @@ module "identity_platform" {
   project_id         = var.project_id
   environment        = local.environment
   authorized_domains = ["localhost", local.app_domain, "${var.project_id}.firebaseapp.com", "${var.project_id}.web.app"]
+}
+
+module "fcm" {
+  source = "../../modules/fcm"
+
+  project_id             = var.project_id
+  sender_service_account = module.secrets.worker_service_account
 }
 
 module "load_balancer" {
@@ -118,7 +138,7 @@ module "cloud_run" {
   image         = var.frontend_image
   labels        = local.labels
 
-  environment_variables = {
+  environment_variables = merge({
     API_BASE_URL     = "https://${local.api_domain}"
     WS_BASE_URL      = "wss://${local.api_domain}"
     AUTH_MODE        = "identity-platform"
@@ -127,7 +147,7 @@ module "cloud_run" {
     AUTH_PROJECT_ID  = var.project_id
     AUTH_APP_ID      = module.identity_platform.app_id
     AUTH_PROVIDERS   = "google.com,password,github.com"
-  }
+  }, local.fcm_frontend)
 }
 
 module "observability" {

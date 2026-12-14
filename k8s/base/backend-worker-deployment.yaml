@@ -50,6 +50,8 @@ spec:
                 name: notifications-config
             - secretRef:
                 name: notifications-secret
+            - secretRef:
+                name: notifications-provider-secret
           resources:
             requests:
               cpu: 250m
