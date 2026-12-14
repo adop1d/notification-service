@@ -1,6 +1,10 @@
 # Notification Scheduler
 
+<img src="frontend/public/favicon.svg" alt="" width="64" height="64" align="right" />
+
 Servicio de notificaciones programadas con entrega duradera: API REST para programar mensajes a una hora dada, entrega en tiempo real vía WebSocket y workflows con Temporal que sobreviven reinicios, cancelación antes del push y reintentos con backoff ante desconexiones. La interfaz React muestra la actividad paginada, avisa cada entrega en vivo y explica el resultado (`delivered`, `failed`, `undelivered`).
+
+![Panel de notificaciones](docs/screenshots/frontend.png)
 
 ## Stack
 
@@ -47,7 +51,7 @@ Los canales `email` y `webpush` se entregan por un proveedor externo y funcionan
 
 Si nadie está conectado durante la ventana de reintentos, la notificación queda `undelivered` ("No entregada"). Si hubo conexión y el push falló, queda `failed` ("Fallida"). El motivo del servidor aparece en **Detalles técnicos**. Los reintentos son 12 con backoff exponencial topado en 30 s (unos 4 minutos); las filas existentes conservan el límite con el que se crearon.
 
-Entrega por correo o push del navegador queda **diferida a una spec futura**; los candidatos son Resend para correo y un servicio de GCP para push, con un solo transporte activo por despliegue.
+La entrega por correo y push del navegador está implementada en la [spec 006](specs/006-external-delivery-channels/spec.md): Resend para correo y FCM para push, con un solo proveedor activo por despliegue.
 
 ### Actividad, paginación y cabecera
 
