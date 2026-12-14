@@ -22,6 +22,7 @@ export default function ScheduleForm({
   onScheduled,
   onAuthExpired,
   channels = ['websocket'],
+  deliveryPreferences = null,
 }) {
   const { copy } = useLocale();
   const [title, setTitle] = useState('');
@@ -199,6 +200,8 @@ export default function ScheduleForm({
           </fieldset>
         </div>
       </div>
+
+      {deliveryPreferences}
 
       {error && (
         <p id="schedule-error" role="alert" className="error">

@@ -577,12 +577,18 @@ components:
           format: date-time
     DeliveryDestinationList:
       type: object
-      required: [destinations]
+      required: [destinations, availableChannels]
       properties:
         destinations:
           type: array
           items:
             $ref: '#/components/schemas/DeliveryDestination'
+        availableChannels:
+          type: array
+          description: Provider channels this deployment can currently activate.
+          items:
+            type: string
+            enum: [email, webpush]
     EmailConsentRequest:
       type: object
       required: [consent]

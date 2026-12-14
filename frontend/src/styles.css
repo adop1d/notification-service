@@ -539,6 +539,65 @@ textarea::placeholder {
   font-size: var(--text-sm);
 }
 
+/* External channels live inside the dispatch slip so scheduling stays the
+   primary action. Rows are only rendered for channels this deployment can use. */
+.delivery-preferences {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-hairline);
+}
+
+.delivery-preferences__head {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.delivery-preferences h3 {
+  margin: 0;
+  color: var(--color-ink-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.delivery-preferences__intro {
+  color: var(--color-ink-muted);
+  font-size: var(--text-xs);
+}
+
+.delivery-preferences__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.delivery-preferences__meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.delivery-preferences__channel {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.delivery-preferences__status {
+  color: var(--color-ink-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.delivery-preferences__action {
+  flex: none;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+}
+
 /* ---------- Filter bar ---------- */
 
 .filter-bar {

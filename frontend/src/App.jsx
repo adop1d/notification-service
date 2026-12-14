@@ -49,6 +49,7 @@ function Dashboard({ config }) {
   const [online, setOnline] = useState(true);
   const [highlights, setHighlights] = useState({});
   const [destinations, setDestinations] = useState([]);
+  const [providerChannels, setProviderChannels] = useState([]);
   const currentUser = useRef('');
   const loadedRef = useRef(false);
   const highlightTimers = useRef({});
@@ -84,6 +85,12 @@ function Dashboard({ config }) {
     setRefreshing(false);
   };
 
+  const applyDestinations = (response) => {
+    if (!response?.ok) return;
+    setDestinations(response.data?.destinations || []);
+    setProviderChannels(response.data?.availableChannels || []);
+  };
+
   useEffect(() => {
     currentUser.current = userId;
     loadedRef.current = false;
@@ -94,10 +101,9 @@ function Dashboard({ config }) {
     setHasLoaded(false);
     setPage(1);
     setDestinations([]);
+    setProviderChannels([]);
     load(userId);
-    getDeliveryDestinations(userId)?.then((response) => {
-      if (response?.ok) setDestinations(response.data?.destinations || []);
-    });
+    getDeliveryDestinations(userId)?.then(applyDestinations);
   }, [userId]);
 
   useEffect(() => {
@@ -293,18 +299,6 @@ function Dashboard({ config }) {
 
       <div className="workspace">
         <div>
-          <DeliveryPreferences
-            userId={userId}
-            email={user?.email || ''}
-            emailVerified={Boolean(user?.emailVerified)}
-            fcm={runtime.fcm}
-            onAuthExpired={expireSession}
-            onChange={() => {
-              getDeliveryDestinations(userId)?.then((response) => {
-                if (response?.ok) setDestinations(response.data?.destinations || []);
-              });
-            }}
-          />
           <ScheduleForm
             key={formKey}
             userId={userId}
@@ -313,6 +307,19 @@ function Dashboard({ config }) {
             onScheduled={(notification) => {
               setNotifications((previous) => upsertById(previous, notification));
             }}
+            deliveryPreferences={(
+              <DeliveryPreferences
+                userId={userId}
+                email={user?.email || ''}
+                emailVerified={Boolean(user?.emailVerified)}
+                fcm={runtime.fcm}
+                availableChannels={providerChannels}
+                onAuthExpired={expireSession}
+                onChange={() => {
+                  getDeliveryDestinations(userId)?.then(applyDestinations);
+                }}
+              />
+            )}
           />
         </div>
 

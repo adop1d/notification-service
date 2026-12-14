@@ -11,13 +11,16 @@ dormant, not archived, until those checks pass.
 
 ## Automated results
 
-- `backend/`: `mvn test` — BUILD SUCCESS, 171 tests, 0 failures, 0 errors,
+- `backend/`: `mvn test` — BUILD SUCCESS, 172 tests, 0 failures, 0 errors,
   1 skipped (the opt-in live Resend check without credentials).
 - Live provider check: `ResendEmailProviderLiveTest` ran against the real Resend
   API on 2026-12-13 with the test sender and delivered an email to the account
   address. It exercises the provider request, idempotency header, and response
   mapping; it does not cover the Identity Platform identity lookup.
-- `frontend/`: `npm test` — 22 files, 170 tests, all passed.
+- `frontend/`: `npm test` — 22 files, 172 tests, all passed.
+- The destination API reports `availableChannels`; the dashboard hides channel
+  setup this deployment cannot activate and keeps active destinations
+  removable.
 - New backend suites: provider request/error mapping (Resend, FCM), destination
   repository and migration, exactly-once terminal writes, workflow external
   branch (accepted, permanent, transient exhaustion, cancel, no fallback), API

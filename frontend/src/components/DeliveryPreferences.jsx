@@ -16,6 +16,7 @@ export default function DeliveryPreferences({
   email,
   emailVerified,
   fcm,
+  availableChannels = [],
   onAuthExpired,
   onChange,
 }) {
@@ -43,6 +44,13 @@ export default function DeliveryPreferences({
 
   const active = (channel) => destinations.find((row) => row.channel === channel);
 
+  const errorMessage = (response) => {
+    if (response.errorCode === 'channel_not_active') return copy.DELIVERY_CHANNEL_NOT_ACTIVE;
+    if (response.errorCode === 'unsupported') return copy.DELIVERY_PUSH_UNSUPPORTED;
+    if (response.errorCode === 'denied') return copy.DELIVERY_PUSH_DENIED;
+    return copy.DELIVERY_ERROR;
+  };
+
   const run = async (channel, action) => {
     setBusy(channel);
     setError(null);
@@ -53,11 +61,7 @@ export default function DeliveryPreferences({
         return;
       }
       if (!response.ok) {
-        setError(
-          response.errorCode === 'channel_not_active'
-            ? copy.DELIVERY_CHANNEL_NOT_ACTIVE
-            : copy.DELIVERY_ERROR,
-        );
+        setError(errorMessage(response));
         return;
       }
       await load();
@@ -75,7 +79,11 @@ export default function DeliveryPreferences({
     }
   };
 
-  const togglePush = () =>
+  const togglePush = () => {
+    if (active('webpush')) {
+      run('webpush', () => deleteWebPushToken(userId));
+      return;
+    }
     run('webpush', async () => {
       try {
         const token = await enablePush({ fcm });
@@ -88,60 +96,70 @@ export default function DeliveryPreferences({
         };
       }
     });
+  };
+
+  const emailDestination = active('email');
+  const pushDestination = active('webpush');
+  const emailAvailable = availableChannels.includes('email') && Boolean(email) && emailVerified;
+  const pushAvailable = availableChannels.includes('webpush') && Boolean(fcm);
+  const rows = [];
+
+  if (emailDestination || emailAvailable) {
+    rows.push({
+      channel: 'email',
+      destination: emailDestination,
+      label: copy.CHANNEL_EMAIL,
+      meta: emailDestination?.displayHint || email,
+      enable: copy.DELIVERY_EMAIL_ENABLE,
+      disable: copy.DELIVERY_EMAIL_DISABLE,
+      toggle: toggleEmail,
+    });
+  }
+  if (pushDestination || pushAvailable) {
+    rows.push({
+      channel: 'webpush',
+      destination: pushDestination,
+      label: copy.CHANNEL_WEBPUSH,
+      meta: pushDestination?.displayHint || copy.DELIVERY_NONE,
+      enable: copy.DELIVERY_PUSH_ENABLE,
+      disable: copy.DELIVERY_PUSH_DISABLE,
+      toggle: togglePush,
+    });
+  }
+
+  if (rows.length === 0) return null;
 
   return (
     <section className="delivery-preferences" aria-labelledby="delivery-preferences-heading">
-      <h2 id="delivery-preferences-heading">{copy.DELIVERY_PREFERENCES_HEADING}</h2>
-      <p>{copy.DELIVERY_PREFERENCES_INTRO}</p>
-
-      <div className="delivery-preferences__row">
-        <div>
-          <strong>{copy.CHANNEL_EMAIL}</strong>
-          <p>
-            {email || copy.DELIVERY_NONE}
-            {email && emailVerified ? '' : ` — ${copy.DELIVERY_EMAIL_UNVERIFIED}`}
-          </p>
-          {active('email') && (
-            <p>
-              {copy.DELIVERY_ACTIVE_DESTINATION}: {active('email').displayHint}
-            </p>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={toggleEmail}
-          disabled={!emailVerified || !email || busy !== null}
-        >
-          {busy === 'email'
-            ? copy.DELIVERY_UPDATING
-            : active('email')
-              ? copy.DELIVERY_EMAIL_DISABLE
-              : copy.DELIVERY_EMAIL_ENABLE}
-        </button>
+      <div className="delivery-preferences__head">
+        <h3 id="delivery-preferences-heading">{copy.DELIVERY_PREFERENCES_HEADING}</h3>
+        <p className="delivery-preferences__intro">{copy.DELIVERY_PREFERENCES_INTRO}</p>
       </div>
 
-      <div className="delivery-preferences__row">
-        <div>
-          <strong>{copy.CHANNEL_WEBPUSH}</strong>
-          <p>
-            {active('webpush')
-              ? `${copy.DELIVERY_ACTIVE_DESTINATION}: ${active('webpush').displayHint}`
-              : copy.DELIVERY_NONE}
-          </p>
+      {rows.map((row) => (
+        <div className="delivery-preferences__row" key={row.channel}>
+          <div className="delivery-preferences__meta">
+            <span className="delivery-preferences__channel">{row.label}</span>
+            <span className="delivery-preferences__status">
+              {row.destination
+                ? `${copy.DELIVERY_ACTIVE_DESTINATION}: ${row.meta}`
+                : row.meta}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="delivery-preferences__action"
+            onClick={row.toggle}
+            disabled={busy !== null}
+          >
+            {busy === row.channel
+              ? copy.DELIVERY_UPDATING
+              : row.destination
+                ? row.disable
+                : row.enable}
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={togglePush}
-          disabled={!fcm || busy !== null}
-          title={!fcm ? copy.DELIVERY_PUSH_UNSUPPORTED : undefined}
-        >
-          {busy === 'webpush'
-            ? copy.DELIVERY_UPDATING
-            : active('webpush')
-              ? copy.DELIVERY_PUSH_DISABLE
-              : copy.DELIVERY_PUSH_ENABLE}
-        </button>
-      </div>
+      ))}
 
       {error && (
         <p role="alert" className="error">

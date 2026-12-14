@@ -141,6 +141,13 @@ class NotificationSecurityWiringTest {
     }
 
     @Test
+    void availableChannelsFollowTheActiveProvider() {
+        assertEquals(java.util.List.of(), NotificationVerticle.availableChannels("none"));
+        assertEquals(java.util.List.of("email"), NotificationVerticle.availableChannels("resend"));
+        assertEquals(java.util.List.of("webpush"), NotificationVerticle.availableChannels("fcm"));
+    }
+
+    @Test
     void destinationEndpointsRequireBearer() throws Exception {
         assertEquals(401,
             get("/api/v1/delivery-destinations?userId=alice", null, null).statusCode());

@@ -530,6 +530,8 @@ public class NotificationVerticle extends AbstractVerticle {
                 return;
             }
             ObjectNode response = mapper.createObjectNode();
+            var available = response.putArray("availableChannels");
+            availableChannels(activeProvider).forEach(available::add);
             var list = response.putArray("destinations");
             if (email.result().isPresent()) {
                 list.add(masked(email.result().get()));
@@ -539,6 +541,16 @@ public class NotificationVerticle extends AbstractVerticle {
             }
             sendJson(rc, 200, response);
         });
+    }
+
+    static java.util.List<String> availableChannels(String provider) {
+        if ("resend".equals(provider)) {
+            return java.util.List.of("email");
+        }
+        if ("fcm".equals(provider)) {
+            return java.util.List.of("webpush");
+        }
+        return java.util.List.of();
     }
 
     private ObjectNode masked(DeliveryDestinationRepository.DestinationRow row) {

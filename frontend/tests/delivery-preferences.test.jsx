@@ -28,24 +28,40 @@ function ok(data) {
 describe('DeliveryPreferences', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    getDeliveryDestinations.mockImplementation(() => ok({ destinations: [] }));
+    getDeliveryDestinations.mockImplementation(() =>
+      ok({ destinations: [], availableChannels: [] }),
+    );
     putEmailConsent.mockImplementation(() => ok({}));
     deleteEmailConsent.mockImplementation(() => Promise.resolve({ ok: true, status: 204 }));
     putWebPushToken.mockImplementation(() => ok({}));
     deleteWebPushToken.mockImplementation(() => Promise.resolve({ ok: true, status: 204 }));
   });
 
-  it('enables email consent only for a verified identity', async () => {
+  it('renders nothing when this deployment has no available channel', () => {
+    const { container } = render(<DeliveryPreferences userId="alice" />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('enables email consent only after the identity is verified', async () => {
     const { rerender } = render(
-      <DeliveryPreferences userId="alice" email="alice@example.com" emailVerified={false} />,
+      <DeliveryPreferences
+        userId="alice"
+        email="alice@example.com"
+        emailVerified={false}
+        availableChannels={['email']}
+      />,
     );
-    const button = screen.getByRole('button', { name: /activar correo/i });
-    expect(button).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /activar correo/i })).not.toBeInTheDocument();
 
     rerender(
-      <DeliveryPreferences userId="alice" email="alice@example.com" emailVerified />,
+      <DeliveryPreferences
+        userId="alice"
+        email="alice@example.com"
+        emailVerified
+        availableChannels={['email']}
+      />,
     );
-    await waitFor(() => expect(button).toBeEnabled());
+    const button = await screen.findByRole('button', { name: /activar correo/i });
     fireEvent.click(button);
     await waitFor(() => expect(putEmailConsent).toHaveBeenCalledWith('alice', 'alice@example.com'));
   });
@@ -56,10 +72,17 @@ describe('DeliveryPreferences', () => {
         destinations: [
           { channel: 'email', displayHint: 'a***@example.com', status: 'active' },
         ],
+        availableChannels: ['email'],
       }),
     );
     render(
-      <DeliveryPreferences userId="alice" email="alice@example.com" emailVerified fcm={fcm} />,
+      <DeliveryPreferences
+        userId="alice"
+        email="alice@example.com"
+        emailVerified
+        fcm={fcm}
+        availableChannels={['email']}
+      />,
     );
 
     expect(await screen.findByText(/a\*\*\*@example\.com/)).toBeInTheDocument();
@@ -67,17 +90,35 @@ describe('DeliveryPreferences', () => {
     await waitFor(() => expect(deleteEmailConsent).toHaveBeenCalledWith('alice'));
   });
 
+  it('keeps an active destination removable when its provider is off', async () => {
+    getDeliveryDestinations.mockImplementation(() =>
+      ok({
+        destinations: [
+          { channel: 'webpush', displayHint: '***abcdef', status: 'active' },
+        ],
+        availableChannels: [],
+      }),
+    );
+    render(<DeliveryPreferences userId="alice" />);
+
+    expect(await screen.findByText(/\*{3}abcdef/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /desactivar push/i }));
+    await waitFor(() => expect(deleteWebPushToken).toHaveBeenCalledWith('alice'));
+  });
+
   it('registers the push token returned by the browser', async () => {
     enablePush.mockResolvedValue('device-token');
-    render(<DeliveryPreferences userId="alice" fcm={fcm} />);
+    render(
+      <DeliveryPreferences userId="alice" fcm={fcm} availableChannels={['webpush']} />,
+    );
 
     fireEvent.click(screen.getByRole('button', { name: /activar push/i }));
     await waitFor(() => expect(putWebPushToken).toHaveBeenCalledWith('alice', 'device-token'));
   });
 
-  it('disables push when the deployment has no FCM config', async () => {
-    render(<DeliveryPreferences userId="alice" />);
-    expect(screen.getByRole('button', { name: /activar push/i })).toBeDisabled();
+  it('hides push when the deployment has no FCM config', () => {
+    render(<DeliveryPreferences userId="alice" availableChannels={['webpush']} />);
+    expect(screen.queryByRole('button', { name: /activar push/i })).not.toBeInTheDocument();
     expect(enablePush).not.toHaveBeenCalled();
   });
 
@@ -85,7 +126,14 @@ describe('DeliveryPreferences', () => {
     putEmailConsent.mockImplementation(() =>
       Promise.resolve({ ok: false, status: 409, errorCode: 'channel_not_active' }),
     );
-    render(<DeliveryPreferences userId="alice" email="a@example.com" emailVerified />);
+    render(
+      <DeliveryPreferences
+        userId="alice"
+        email="a@example.com"
+        emailVerified
+        availableChannels={['email']}
+      />,
+    );
 
     fireEvent.click(screen.getByRole('button', { name: /activar correo/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/canal|channel/i);
