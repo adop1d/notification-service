@@ -19,6 +19,8 @@ PORT="${PORT:-8080}"
 API_BASE_URL="${API_BASE_URL:-}"
 WS_BASE_URL="${WS_BASE_URL:-}"
 AUTH_MODE="${AUTH_MODE:-disabled}"
+FCM_PROJECT_ID="${FCM_PROJECT_ID:-}"
+FCM_VAPID_PUBLIC_KEY="${FCM_VAPID_PUBLIC_KEY:-}"
 
 require API_BASE_URL
 require WS_BASE_URL
@@ -67,12 +69,24 @@ case "$AUTH_MODE" in
     ;;
 esac
 
+if [ -n "$FCM_PROJECT_ID$FCM_VAPID_PUBLIC_KEY" ]; then
+  [ -n "$FCM_PROJECT_ID" ] || fail "missing required FCM_PROJECT_ID"
+  [ -n "$FCM_VAPID_PUBLIC_KEY" ] || fail "missing required FCM_VAPID_PUBLIC_KEY"
+  fcm_json=$(printf '{"projectId":"%s","vapidPublicKey":"%s","messagingSenderId":"%s"}' \
+    "$(json_escape "$FCM_PROJECT_ID")" \
+    "$(json_escape "$FCM_VAPID_PUBLIC_KEY")" \
+    "$(json_escape "${FCM_MESSAGING_SENDER_ID:-$FCM_PROJECT_ID}")")
+else
+  fcm_json="null"
+fi
+
 mkdir -p /tmp
 cat > /tmp/config.js <<EOF
 window.__APP_CONFIG__ = {
   apiBaseUrl: "$(json_escape "$API_BASE_URL")",
   wsBaseUrl: "$(json_escape "$WS_BASE_URL")",
-  auth: $auth_json
+  auth: $auth_json,
+  fcm: $fcm_json
 };
 EOF
 chmod 644 /tmp/config.js

@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { sileo, Toaster } from 'sileo';
 import 'sileo/styles.css';
-import { configureApi, listNotifications, getNotification, cancelNotification } from './api.js';
+import {
+  configureApi,
+  listNotifications,
+  getNotification,
+  cancelNotification,
+  getDeliveryDestinations,
+} from './api.js';
 import { applyFilters, rangeError, isFiltering, upsertById } from './filters.js';
 import { configureSocket, useNotificationSocket } from './useNotificationSocket.js';
 import { useAuth } from './auth/AuthProvider.jsx';
 import FilterBar from './components/FilterBar.jsx';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
 import ScheduleForm from './components/ScheduleForm.jsx';
+import DeliveryPreferences from './components/DeliveryPreferences.jsx';
 import NotificationList from './components/NotificationList.jsx';
 import Pagination from './components/Pagination.jsx';
 import ConnectionBadge from './components/ConnectionBadge.jsx';
@@ -41,6 +48,7 @@ function Dashboard({ config }) {
   const [formKey, setFormKey] = useState(0);
   const [online, setOnline] = useState(true);
   const [highlights, setHighlights] = useState({});
+  const [destinations, setDestinations] = useState([]);
   const currentUser = useRef('');
   const loadedRef = useRef(false);
   const highlightTimers = useRef({});
@@ -85,7 +93,11 @@ function Dashboard({ config }) {
     setSessionExpired(false);
     setHasLoaded(false);
     setPage(1);
+    setDestinations([]);
     load(userId);
+    getDeliveryDestinations(userId)?.then((response) => {
+      if (response?.ok) setDestinations(response.data?.destinations || []);
+    });
   }, [userId]);
 
   useEffect(() => {
@@ -226,6 +238,11 @@ function Dashboard({ config }) {
     document.querySelector('.notification-ledger')?.scrollIntoView?.({ block: 'start' });
   };
 
+  const availableChannels = [
+    'websocket',
+    ...new Set(destinations.map((destination) => destination.channel)),
+  ];
+
   return (
     <main id="main-content" className="app" tabIndex={-1}>
       <a
@@ -275,14 +292,29 @@ function Dashboard({ config }) {
       )}
 
       <div className="workspace">
-        <ScheduleForm
-          key={formKey}
-          userId={userId}
-          onAuthExpired={expireSession}
-          onScheduled={(notification) => {
-            setNotifications((previous) => upsertById(previous, notification));
-          }}
-        />
+        <div>
+          <DeliveryPreferences
+            userId={userId}
+            email={user?.email || ''}
+            emailVerified={Boolean(user?.emailVerified)}
+            fcm={runtime.fcm}
+            onAuthExpired={expireSession}
+            onChange={() => {
+              getDeliveryDestinations(userId)?.then((response) => {
+                if (response?.ok) setDestinations(response.data?.destinations || []);
+              });
+            }}
+          />
+          <ScheduleForm
+            key={formKey}
+            userId={userId}
+            channels={availableChannels}
+            onAuthExpired={expireSession}
+            onScheduled={(notification) => {
+              setNotifications((previous) => upsertById(previous, notification));
+            }}
+          />
+        </div>
 
         <div className="activity">
           <h2 className="activity__heading">{copy.ACTIVITY_HEADING}</h2>

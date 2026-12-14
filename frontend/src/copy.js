@@ -84,6 +84,8 @@ const es = {
 
   DETAILS_LABEL: 'Detalles técnicos',
   DETAILS_STATUS: 'Estado',
+  DETAILS_CHANNEL: 'Canal',
+  DETAILS_ERROR_CODE: 'Código de error',
   DETAILS_ATTEMPTS: 'Intentos',
   DETAILS_DELIVERED: 'Entregado',
   DETAILS_ID: 'Identificador',
@@ -175,6 +177,33 @@ const es = {
   SCHEDULE_TITLE_LABEL: 'Título',
   SCHEDULE_BODY_LABEL: 'Cuerpo',
   SCHEDULE_AT_LABEL: 'Programar en (local)',
+  SCHEDULE_CHANNEL_LABEL: 'Canal de entrega',
+  CHANNEL_WEBSOCKET: 'Panel en vivo',
+  CHANNEL_EMAIL: 'Correo electrónico',
+  CHANNEL_WEBPUSH: 'Notificación push',
+  channelLabel(channel) {
+    if (channel === 'email') return this.CHANNEL_EMAIL;
+    if (channel === 'webpush') return this.CHANNEL_WEBPUSH;
+    return this.CHANNEL_WEBSOCKET;
+  },
+  DELIVERY_PREFERENCES_HEADING: 'Canales externos',
+  DELIVERY_PREFERENCES_INTRO:
+    'Activa el correo o las notificaciones push para recibir avisos aunque el panel esté cerrado.',
+  DELIVERY_EMAIL_LABEL: 'Correo verificado',
+  DELIVERY_EMAIL_ENABLE: 'Activar correo',
+  DELIVERY_EMAIL_DISABLE: 'Desactivar correo',
+  DELIVERY_PUSH_ENABLE: 'Activar push',
+  DELIVERY_PUSH_DISABLE: 'Desactivar push',
+  DELIVERY_ACTIVE_DESTINATION: 'Destino activo',
+  DELIVERY_NONE: 'Sin destino activo',
+  DELIVERY_UPDATING: 'Actualizando…',
+  DELIVERY_CHANNEL_NOT_ACTIVE:
+    'Este canal no está activo en este despliegue.',
+  DELIVERY_CONSENT_REQUIRED: 'Necesitas un destino activo para programar en este canal.',
+  DELIVERY_ERROR: 'No se pudo actualizar el destino. Inténtalo de nuevo.',
+  DELIVERY_PUSH_UNSUPPORTED: 'Este navegador no admite notificaciones push.',
+  DELIVERY_PUSH_DENIED: 'Permiso de notificaciones denegado.',
+  DELIVERY_EMAIL_UNVERIFIED: 'Verifica tu correo antes de activar este canal.',
   SCHEDULE_SUBMIT: 'Programar',
   SCHEDULE_SUBMITTING: 'Programando…',
   SCHEDULE_LIVE_HINT:
@@ -272,6 +301,8 @@ const en = {
 
   DETAILS_LABEL: 'Technical details',
   DETAILS_STATUS: 'Status',
+  DETAILS_CHANNEL: 'Channel',
+  DETAILS_ERROR_CODE: 'Error code',
   DETAILS_ATTEMPTS: 'Attempts',
   DETAILS_DELIVERED: 'Delivered',
   DETAILS_ID: 'Identifier',
@@ -360,6 +391,32 @@ const en = {
   SCHEDULE_TITLE_LABEL: 'Title',
   SCHEDULE_BODY_LABEL: 'Body',
   SCHEDULE_AT_LABEL: 'Schedule at (local)',
+  SCHEDULE_CHANNEL_LABEL: 'Delivery channel',
+  CHANNEL_WEBSOCKET: 'Live dashboard',
+  CHANNEL_EMAIL: 'Email',
+  CHANNEL_WEBPUSH: 'Push notification',
+  channelLabel(channel) {
+    if (channel === 'email') return this.CHANNEL_EMAIL;
+    if (channel === 'webpush') return this.CHANNEL_WEBPUSH;
+    return this.CHANNEL_WEBSOCKET;
+  },
+  DELIVERY_PREFERENCES_HEADING: 'External channels',
+  DELIVERY_PREFERENCES_INTRO:
+    'Turn on email or push to receive alerts even when the dashboard is closed.',
+  DELIVERY_EMAIL_LABEL: 'Verified email',
+  DELIVERY_EMAIL_ENABLE: 'Enable email',
+  DELIVERY_EMAIL_DISABLE: 'Disable email',
+  DELIVERY_PUSH_ENABLE: 'Enable push',
+  DELIVERY_PUSH_DISABLE: 'Disable push',
+  DELIVERY_ACTIVE_DESTINATION: 'Active destination',
+  DELIVERY_NONE: 'No active destination',
+  DELIVERY_UPDATING: 'Updating…',
+  DELIVERY_CHANNEL_NOT_ACTIVE: 'This channel is not active in this deployment.',
+  DELIVERY_CONSENT_REQUIRED: 'You need an active destination to schedule on this channel.',
+  DELIVERY_ERROR: 'The destination could not be updated. Try again.',
+  DELIVERY_PUSH_UNSUPPORTED: 'This browser does not support push notifications.',
+  DELIVERY_PUSH_DENIED: 'Notification permission was denied.',
+  DELIVERY_EMAIL_UNVERIFIED: 'Verify your email before enabling this channel.',
   SCHEDULE_SUBMIT: 'Schedule',
   SCHEDULE_SUBMITTING: 'Scheduling…',
   SCHEDULE_LIVE_HINT:

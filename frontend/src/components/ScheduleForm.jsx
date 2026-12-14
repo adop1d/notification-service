@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { scheduleNotification } from '../api.js';
 import InlineNotice from './InlineNotice.jsx';
 import { useLocale } from '../i18n.jsx';
@@ -17,11 +17,17 @@ function localInputValue(date = new Date()) {
    names the title and local time without raw IDs. Draft is preserved on
    failure; the idempotency key is reused across retries and cleared on edit
    and success. */
-export default function ScheduleForm({ userId, onScheduled, onAuthExpired }) {
+export default function ScheduleForm({
+  userId,
+  onScheduled,
+  onAuthExpired,
+  channels = ['websocket'],
+}) {
   const { copy } = useLocale();
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [scheduledAtLocal, setScheduledAtLocal] = useState('');
+  const [channel, setChannel] = useState('websocket');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
@@ -29,6 +35,10 @@ export default function ScheduleForm({ userId, onScheduled, onAuthExpired }) {
   const titleRef = useRef(null);
   const bodyRef = useRef(null);
   const timeRef = useRef(null);
+
+  useEffect(() => {
+    if (!channels.includes(channel)) setChannel('websocket');
+  }, [channels, channel]);
 
   // Editing the form starts a new attempt: the previous key must not be reused.
   const edit = (setter) => (event) => {
@@ -98,7 +108,7 @@ export default function ScheduleForm({ userId, onScheduled, onAuthExpired }) {
           title: trimmedTitle,
           body: trimmedBody,
           scheduledAt: when.toISOString(),
-          channel: 'websocket',
+          channel,
         },
         key,
       );
@@ -111,6 +121,10 @@ export default function ScheduleForm({ userId, onScheduled, onAuthExpired }) {
         onScheduled?.(response.data);
       } else if (response.status === 401) {
         onAuthExpired?.();
+      } else if (response.errorCode === 'consent_required') {
+        setError(copy.DELIVERY_CONSENT_REQUIRED);
+      } else if (response.errorCode === 'channel_not_active') {
+        setError(copy.DELIVERY_CHANNEL_NOT_ACTIVE);
       } else {
         setError(copy.ANNOUNCE_ERROR_SCHEDULE);
       }
@@ -164,6 +178,19 @@ export default function ScheduleForm({ userId, onScheduled, onAuthExpired }) {
             aria-invalid={error && !scheduledAtLocal ? 'true' : undefined}
             aria-describedby={error ? 'schedule-error' : undefined}
           />
+
+          <label htmlFor="schedule-channel">{copy.SCHEDULE_CHANNEL_LABEL}</label>
+          <select
+            id="schedule-channel"
+            value={channel}
+            onChange={edit(setChannel)}
+          >
+            {channels.map((value) => (
+              <option key={value} value={value}>
+                {copy.channelLabel(value)}
+              </option>
+            ))}
+          </select>
 
           <fieldset disabled={submitting}>
             <button type="submit">

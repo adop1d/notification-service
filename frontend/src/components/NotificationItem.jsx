@@ -77,32 +77,6 @@ export default function NotificationItem({
         <div className="notification-item__actions">
           <details className="notification-item__details">
             <summary className="notification-item__summary">{copy.DETAILS_LABEL}</summary>
-            <dl className="notification-item__meta">
-              <dt>{copy.DETAILS_STATUS}</dt>
-              <dd>{notification.status}</dd>
-              <dt>{copy.DETAILS_ATTEMPTS}</dt>
-              <dd>
-                {notification.attempts !== null && notification.attempts !== undefined
-                  ? `${notification.attempts}/${notification.maxAttempts}`
-                  : copy.placeholder('attempts')}
-              </dd>
-              <dt>{copy.DETAILS_DELIVERED}</dt>
-              <dd>
-                {notification.deliveredAt
-                  ? formatLocalTime(notification.deliveredAt, { locale })
-                  : copy.placeholder('deliveredAt')}
-              </dd>
-              {notification.errorMessage && (
-                <>
-                  <dt>{copy.DETAILS_ERROR}</dt>
-                  <dd>{notification.errorMessage}</dd>
-                </>
-              )}
-              <dt>{copy.DETAILS_ID}</dt>
-              <dd>
-                {notification.temporalWorkflowId || copy.placeholder('workflow')}
-              </dd>
-            </dl>
           </details>
 
           {cancellable && (
@@ -125,6 +99,41 @@ export default function NotificationItem({
             <span className="notification-item__notice">{rowState.notice}</span>
           )}
         </div>
+
+        <dl className="notification-item__meta">
+          <dt>{copy.DETAILS_CHANNEL}</dt>
+          <dd>{copy.channelLabel(notification.channel)}</dd>
+          <dt>{copy.DETAILS_STATUS}</dt>
+          <dd>{notification.status}</dd>
+          <dt>{copy.DETAILS_ATTEMPTS}</dt>
+          <dd>
+            {notification.attempts !== null && notification.attempts !== undefined
+              ? `${notification.attempts}/${notification.maxAttempts}`
+              : copy.placeholder('attempts')}
+          </dd>
+          <dt>{copy.DETAILS_DELIVERED}</dt>
+          <dd>
+            {notification.deliveredAt
+              ? formatLocalTime(notification.deliveredAt, { locale })
+              : copy.placeholder('deliveredAt')}
+          </dd>
+          {notification.errorMessage && (
+            <>
+              <dt>{copy.DETAILS_ERROR}</dt>
+              <dd>{notification.errorMessage}</dd>
+            </>
+          )}
+          {notification.errorCode && (
+            <>
+              <dt>{copy.DETAILS_ERROR_CODE}</dt>
+              <dd>{notification.errorCode}</dd>
+            </>
+          )}
+          <dt>{copy.DETAILS_ID}</dt>
+          <dd>
+            {notification.temporalWorkflowId || copy.placeholder('workflow')}
+          </dd>
+        </dl>
       </div>
     </article>
   );

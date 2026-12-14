@@ -806,10 +806,9 @@ textarea::placeholder {
 }
 
 .notification-item__footer {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2) var(--space-4);
   padding-top: var(--space-3);
   border-top: 1px solid var(--color-hairline);
@@ -817,22 +816,10 @@ textarea::placeholder {
 
 .notification-item__actions {
   display: flex;
-  flex: 1 1 auto;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
-  margin-left: auto;
-}
-
-/* An open disclosure needs the full footer width for its two-column meta. */
-.notification-item__actions:has(.notification-item__details[open]) {
-  flex-basis: 100%;
-  margin-left: 0;
-}
-
-.notification-item__details[open] {
-  flex: 1 1 100%;
 }
 
 .notification-item__cancel {
@@ -891,12 +878,20 @@ textarea::placeholder {
   transform: rotate(90deg);
 }
 
+/* The panel is a sibling of the disclosure so opening it adds a full-width
+   row without moving the summary or the times line. */
 .notification-item__meta {
-  display: grid;
+  display: none;
+  grid-column: 1 / -1;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: var(--space-1) var(--space-4);
-  margin: var(--space-2) 0 0;
+  margin: 0;
   color: var(--color-ink-muted);
+  font-size: var(--text-sm);
+}
+
+.notification-item__footer:has(.notification-item__details[open]) .notification-item__meta {
+  display: grid;
 }
 
 .notification-item__meta dt {
@@ -914,6 +909,12 @@ textarea::placeholder {
 @media (min-width: 768px) {
   .notification-item__actions {
     justify-content: flex-end;
+  }
+}
+
+@media (max-width: 639px) {
+  .notification-item__footer {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

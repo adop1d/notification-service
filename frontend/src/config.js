@@ -52,8 +52,7 @@ export function loadConfig(source = globalThis) {
   }
 
   let auth = null;
-  if (raw.auth) {
-    if (!raw.auth.apiKey || !raw.auth.appId || !raw.auth.authDomain) {
+  if (raw.auth) {    if (!raw.auth.apiKey || !raw.auth.appId || !raw.auth.authDomain) {
       return fail('auth requires apiKey, authDomain, and appId');
     }
     const providers = raw.auth.providers || [];
@@ -73,12 +72,25 @@ export function loadConfig(source = globalThis) {
     return fail('auth settings are required when the page is served over https');
   }
 
+  let fcm = null;
+  if (raw.fcm) {
+    if (!raw.fcm.projectId || !raw.fcm.vapidPublicKey) {
+      return fail('fcm requires projectId and vapidPublicKey');
+    }
+    fcm = {
+      projectId: raw.fcm.projectId,
+      vapidPublicKey: raw.fcm.vapidPublicKey,
+      messagingSenderId: raw.fcm.messagingSenderId || raw.fcm.projectId,
+    };
+  }
+
   return {
     config: {
       apiBaseUrl: raw.apiBaseUrl,
       wsBaseUrl: ws.toString().replace(/\/$/, ''),
       auth,
       authMode: auth ? 'identity-platform' : 'disabled',
+      fcm,
     },
     error: null,
   };

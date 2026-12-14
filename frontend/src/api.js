@@ -38,6 +38,7 @@ async function request(path, options = {}) {
       ok: false,
       status: response.status,
       error: body?.error || `Request failed with status ${response.status}`,
+      errorCode: body?.errorCode || null,
     };
   }
   return { ok: true, status: response.status, data: body };
@@ -65,4 +66,38 @@ export function getNotification(id) {
 
 export function cancelNotification(id) {
   return request(`/api/v1/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function getDeliveryDestinations(userId) {
+  return request(`/api/v1/delivery-destinations?userId=${encodeURIComponent(userId)}`);
+}
+
+export function putEmailConsent(userId, email) {
+  return request('/api/v1/delivery-destinations/email', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId, email, consent: true }),
+  });
+}
+
+export function deleteEmailConsent(userId) {
+  return request(
+    `/api/v1/delivery-destinations/email?userId=${encodeURIComponent(userId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function putWebPushToken(userId, token) {
+  return request('/api/v1/delivery-destinations/webpush', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId, token, consent: true }),
+  });
+}
+
+export function deleteWebPushToken(userId) {
+  return request(
+    `/api/v1/delivery-destinations/webpush?userId=${encodeURIComponent(userId)}`,
+    { method: 'DELETE' },
+  );
 }

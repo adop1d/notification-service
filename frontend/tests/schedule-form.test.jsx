@@ -10,6 +10,11 @@ vi.mock('../src/api.js', () => ({
   listNotifications: vi.fn(),
   getNotification: vi.fn(),
   cancelNotification: vi.fn(),
+  getDeliveryDestinations: vi.fn().mockResolvedValue({ ok: true, data: { destinations: [] } }),
+  putEmailConsent: vi.fn(),
+  deleteEmailConsent: vi.fn(),
+  putWebPushToken: vi.fn(),
+  deleteWebPushToken: vi.fn(),
 }));
 
 vi.mock('../src/useNotificationSocket.js', () => ({
@@ -79,7 +84,7 @@ describe('ScheduleForm — Spanish validation (schedule-form.test.jsx)', () => {
 
   it('explains that delivery needs the dashboard open', () => {
     render(<ScheduleForm userId="alice" onScheduled={vi.fn()} />);
-    expect(screen.getByText(/panel/i)).toBeInTheDocument();
+    expect(screen.getByText(/entrega es en vivo/i)).toBeInTheDocument();
   });
 
   it('rejects a scheduled time in the past or equal to now with a Spanish future-time message', () => {
@@ -242,5 +247,34 @@ describe('ScheduleForm — Spanish validation (schedule-form.test.jsx)', () => {
 
     await waitFor(() => expect(scheduleNotification).toHaveBeenCalled());
     expect(scheduleNotification.mock.calls[0][1]).toBe(longKey);
+  });
+
+  it('submits the selected external channel when its destination is active', async () => {
+    scheduleNotification.mockResolvedValue({ ok: true, status: 201, data: {} });
+
+    render(
+      <ScheduleForm userId="alice" channels={['websocket', 'email']} onScheduled={vi.fn()} />,
+    );
+    fillForm();
+    fireEvent.change(screen.getByLabelText(/canal de entrega/i), {
+      target: { value: 'email' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /programar/i }));
+
+    await waitFor(() => expect(scheduleNotification).toHaveBeenCalled());
+    expect(scheduleNotification.mock.calls[0][0].channel).toBe('email');
+  });
+
+  it('falls back to websocket when the selected channel is no longer active', async () => {
+    const { rerender } = render(
+      <ScheduleForm userId="alice" channels={['websocket', 'email']} onScheduled={vi.fn()} />,
+    );
+    fireEvent.change(screen.getByLabelText(/canal de entrega/i), {
+      target: { value: 'email' },
+    });
+    rerender(
+      <ScheduleForm userId="alice" channels={['websocket']} onScheduled={vi.fn()} />,
+    );
+    expect(screen.getByLabelText(/canal de entrega/i)).toHaveValue('websocket');
   });
 });

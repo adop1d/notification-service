@@ -9,6 +9,11 @@ vi.mock('../src/api.js', () => ({
   listNotifications: vi.fn(),
   getNotification: vi.fn(),
   cancelNotification: vi.fn(),
+  getDeliveryDestinations: vi.fn().mockResolvedValue({ ok: true, data: { destinations: [] } }),
+  putEmailConsent: vi.fn(),
+  deleteEmailConsent: vi.fn(),
+  putWebPushToken: vi.fn(),
+  deleteWebPushToken: vi.fn(),
 }));
 
 vi.mock('../src/useNotificationSocket.js', () => ({
