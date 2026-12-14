@@ -1,6 +1,6 @@
 # Notification Scheduler
 
-<img src="frontend/public/favicon.svg" alt="" width="64" height="64" align="right" />
+<img src="frontend/public/favicon.svg" alt="" width="64" height="64" align="center" />
 
 Servicio de notificaciones programadas con entrega duradera: API REST para programar mensajes a una hora dada, entrega en tiempo real vía WebSocket y workflows con Temporal que sobreviven reinicios, cancelación antes del push y reintentos con backoff ante desconexiones. La interfaz React muestra la actividad paginada, avisa cada entrega en vivo y explica el resultado (`delivered`, `failed`, `undelivered`).
 
