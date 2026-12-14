@@ -11,8 +11,12 @@ dormant, not archived, until those checks pass.
 
 ## Automated results
 
-- `backend/`: `mvn test` — BUILD SUCCESS, 170 tests, 0 failures, 0 errors,
-  0 skipped (both replay fixtures present).
+- `backend/`: `mvn test` — BUILD SUCCESS, 171 tests, 0 failures, 0 errors,
+  1 skipped (the opt-in live Resend check without credentials).
+- Live provider check: `ResendEmailProviderLiveTest` ran against the real Resend
+  API on 2026-12-13 with the test sender and delivered an email to the account
+  address. It exercises the provider request, idempotency header, and response
+  mapping; it does not cover the Identity Platform identity lookup.
 - `frontend/`: `npm test` — 22 files, 170 tests, all passed.
 - New backend suites: provider request/error mapping (Resend, FCM), destination
   repository and migration, exactly-once terminal writes, workflow external
