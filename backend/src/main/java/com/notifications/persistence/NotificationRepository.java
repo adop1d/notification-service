@@ -29,7 +29,7 @@ public class NotificationRepository {
     private static final String COLUMNS =
         "id, user_id, title, body, scheduled_at, status, channel, " +
         "attempts, max_attempts, created_at, delivered_at, error_message, " +
-        "temporal_workflow_id";
+        "temporal_workflow_id, error_code, provider_message_id";
 
     private final DataSource dataSource;
 
@@ -45,12 +45,20 @@ public class NotificationRepository {
     public Future<Boolean> insert(UUID id, String userId, String title, String body,
                                   Instant scheduledAt, String channel,
                                   String temporalWorkflowId, String idempotencyKey) {
+        return insert(id, userId, title, body, scheduledAt, channel, 12,
+            temporalWorkflowId, idempotencyKey);
+    }
+
+    /** Insert with an explicit attempt budget (external channels use their own). */
+    public Future<Boolean> insert(UUID id, String userId, String title, String body,
+                                  Instant scheduledAt, String channel, int maxAttempts,
+                                  String temporalWorkflowId, String idempotencyKey) {
         return Future.fromCompletionStage(
             CompletableFuture.supplyAsync(() -> {
                 String sql = "INSERT INTO notifications " +
                     "(id, user_id, title, body, scheduled_at, status, channel, " +
                     "attempts, max_attempts, created_at, temporal_workflow_id, idempotency_key) " +
-                    "VALUES (?, ?, ?, ?, ?, 'scheduled', ?, 0, 12, now(), ?, ?)";
+                    "VALUES (?, ?, ?, ?, ?, 'scheduled', ?, 0, ?, now(), ?, ?)";
                 try (Connection conn = dataSource.getConnection();
                      PreparedStatement ps = conn.prepareStatement(sql)) {
                     ps.setObject(1, id);
@@ -59,8 +67,9 @@ public class NotificationRepository {
                     ps.setString(4, body);
                     ps.setTimestamp(5, Timestamp.from(scheduledAt));
                     ps.setString(6, channel);
-                    ps.setString(7, temporalWorkflowId);
-                    ps.setString(8, idempotencyKey);
+                    ps.setInt(7, maxAttempts);
+                    ps.setString(8, temporalWorkflowId);
+                    ps.setString(9, idempotencyKey);
                     ps.executeUpdate();
                     return true;
                 } catch (SQLException e) {
@@ -422,12 +431,92 @@ public class NotificationRepository {
         );
     }
 
+    /**
+     * Mark an external notification delivered under a row lock. Only a
+     * 'sending' email/webpush row can win; a concurrent cancel or a WebSocket
+     * row makes this return false.
+     */
+    public Future<Boolean> markExternalDelivered(UUID id, String providerMessageId) {
+        return Future.fromCompletionStage(
+            CompletableFuture.supplyAsync(() -> {
+                try (Connection conn = dataSource.getConnection()) {
+                    conn.setAutoCommit(false);
+                    try {
+                        String[] row = lockStatusAndChannel(conn, id);
+                        if (row == null || !"sending".equals(row[0])
+                            || "websocket".equals(row[1])) {
+                            conn.rollback();
+                            return false;
+                        }
+                        try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE notifications SET status = 'delivered', " +
+                                "delivered_at = now(), error_message = NULL, error_code = NULL, " +
+                                "provider_message_id = ? WHERE id = ?")) {
+                            ps.setString(1, providerMessageId);
+                            ps.setObject(2, id);
+                            ps.executeUpdate();
+                        }
+                        conn.commit();
+                        return true;
+                    } catch (SQLException e) {
+                        conn.rollback();
+                        throw e;
+                    }
+                } catch (SQLException e) {
+                    throw new RuntimeException(e);
+                }
+            })
+        );
+    }
+
+    /** Mark an external notification failed under a row lock with a stable code. */
+    public Future<Boolean> markExternalFailed(UUID id, String errorCode, String errorMessage) {
+        return Future.fromCompletionStage(
+            CompletableFuture.supplyAsync(() -> {
+                try (Connection conn = dataSource.getConnection()) {
+                    conn.setAutoCommit(false);
+                    try {
+                        String[] row = lockStatusAndChannel(conn, id);
+                        if (row == null || !"sending".equals(row[0])
+                            || "websocket".equals(row[1])) {
+                            conn.rollback();
+                            return false;
+                        }
+                        try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE notifications SET status = 'failed', " +
+                                "delivered_at = NULL, error_code = ?, error_message = ? " +
+                                "WHERE id = ?")) {
+                            ps.setString(1, errorCode);
+                            ps.setString(2, errorMessage);
+                            ps.setObject(3, id);
+                            ps.executeUpdate();
+                        }
+                        conn.commit();
+                        return true;
+                    } catch (SQLException e) {
+                        conn.rollback();
+                        throw e;
+                    }
+                } catch (SQLException e) {
+                    throw new RuntimeException(e);
+                }
+            })
+        );
+    }
+
     private static String lockStatus(Connection conn, UUID id) throws SQLException {
+        String[] row = lockStatusAndChannel(conn, id);
+        return row == null ? null : row[0];
+    }
+
+    private static String[] lockStatusAndChannel(Connection conn, UUID id) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
-            "SELECT status FROM notifications WHERE id = ? FOR UPDATE")) {
+            "SELECT status, channel FROM notifications WHERE id = ? FOR UPDATE")) {
             ps.setObject(1, id);
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getString("status") : null;
+                return rs.next()
+                    ? new String[]{rs.getString("status"), rs.getString("channel")}
+                    : null;
             }
         }
     }
@@ -446,7 +535,9 @@ public class NotificationRepository {
             rs.getTimestamp("created_at") != null ? rs.getTimestamp("created_at").toInstant() : null,
             rs.getTimestamp("delivered_at") != null ? rs.getTimestamp("delivered_at").toInstant() : null,
             rs.getString("error_message"),
-            rs.getString("temporal_workflow_id")
+            rs.getString("temporal_workflow_id"),
+            rs.getString("error_code"),
+            rs.getString("provider_message_id")
         );
     }
 
@@ -464,6 +555,18 @@ public class NotificationRepository {
         Instant createdAt,
         Instant deliveredAt,
         String errorMessage,
-        String temporalWorkflowId
-    ) {}
+        String temporalWorkflowId,
+        String errorCode,
+        String providerMessageId
+    ) {
+        public NotificationRow(UUID id, String userId, String title, String body,
+                               Instant scheduledAt, String status, String channel,
+                               int attempts, int maxAttempts, Instant createdAt,
+                               Instant deliveredAt, String errorMessage,
+                               String temporalWorkflowId) {
+            this(id, userId, title, body, scheduledAt, status, channel, attempts,
+                maxAttempts, createdAt, deliveredAt, errorMessage, temporalWorkflowId,
+                null, null);
+        }
+    }
 }

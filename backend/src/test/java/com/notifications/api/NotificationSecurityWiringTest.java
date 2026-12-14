@@ -129,6 +129,42 @@ class NotificationSecurityWiringTest {
         assertTrue(retryAfter >= 1 && retryAfter <= 60);
     }
 
+    @Test
+    void externalChannelWithoutActiveProviderIsRejected() throws Exception {
+        String body = "{\"userId\":\"alice\",\"title\":\"hi\",\"body\":\"there\","
+            + "\"scheduledAt\":\"" + Instant.now().plusSeconds(60) + "\",\"channel\":\"email\"}";
+
+        HttpResponse<String> response = post("/api/v1/notifications", aliceToken, body);
+
+        assertEquals(400, response.statusCode());
+        assertTrue(response.body().contains("channel_not_active"), response.body());
+    }
+
+    @Test
+    void destinationEndpointsRequireBearer() throws Exception {
+        assertEquals(401,
+            get("/api/v1/delivery-destinations?userId=alice", null, null).statusCode());
+    }
+
+    @Test
+    void foreignUserCannotReadDestinations() throws Exception {
+        assertEquals(403,
+            get("/api/v1/delivery-destinations?userId=bob", aliceToken, null).statusCode());
+    }
+
+    private HttpResponse<String> post(String path, String token, String body) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+            .uri(URI.create("http://127.0.0.1:" + port + path))
+            .timeout(Duration.ofSeconds(5))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (token != null) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        return HttpClient.newHttpClient().send(builder.build(),
+            HttpResponse.BodyHandlers.ofString());
+    }
+
     private HttpResponse<String> get(String path, String token, String origin) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
             .uri(URI.create("http://127.0.0.1:" + port + path))

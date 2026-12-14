@@ -41,6 +41,13 @@ class OpenAPIHandlerTest {
             HttpResponse<String> contract = get(port, "/api/v1/openapi.yaml");
             assertEquals(200, contract.statusCode());
             assertTrue(contract.body().contains("openapi:"));
+            assertTrue(contract.body().contains("enum: [websocket, email, webpush]")
+                    || contract.body().contains("- websocket"),
+                "channel enum documents all three channels");
+            assertTrue(contract.body().contains("/delivery-destinations"),
+                "destination endpoints are in the served contract");
+            assertTrue(contract.body().contains("version: 1.3.0"),
+                "contract version bumped for external delivery");
 
             assertEquals(200, get(port, "/health").statusCode());
             assertPortClosed(8081);

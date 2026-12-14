@@ -78,7 +78,15 @@ public class TokenVerifier {
             if (subject == null || subject.isBlank()) {
                 throw unauthorized("missing subject");
             }
-            return new AuthContext(subject, issuer, expiration.toInstant());
+            String email = null;
+            Boolean emailVerified = null;
+            try {
+                email = claims.getStringClaim("email");
+                emailVerified = claims.getBooleanClaim("email_verified");
+            } catch (Exception ignored) {
+                // Claims are optional and are only trusted when well-formed.
+            }
+            return new AuthContext(subject, issuer, expiration.toInstant(), email, emailVerified);
         } catch (AuthException e) {
             throw e;
         } catch (Exception e) {

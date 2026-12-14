@@ -81,7 +81,17 @@ class AppConfigTest {
             () -> assertEquals(1, config.wsMaxConnectionsPerUser()),
             () -> assertEquals(300, config.wsIdleTimeoutSeconds()),
             () -> assertEquals(65536, config.wsMaxFrameBytes()),
-            () -> assertEquals(262144, config.wsMaxMessageBytes())
+            () -> assertEquals(262144, config.wsMaxMessageBytes()),
+            () -> assertEquals("none", config.externalDeliveryProvider()),
+            () -> assertEquals(5, config.externalDeliveryMaxAttempts()),
+            () -> assertEquals(10000, config.externalDeliveryAttemptTimeoutMs()),
+            () -> assertEquals(1000, config.externalDeliveryBackoffMs()),
+            () -> assertEquals("", config.resendApiKey()),
+            () -> assertEquals("", config.emailFromAddress()),
+            () -> assertEquals("Notifications", config.emailFromName()),
+            () -> assertEquals("", config.emailReplyTo()),
+            () -> assertEquals("", config.fcmProjectId()),
+            () -> assertEquals("", config.fcmVapidPublicKey())
         );
     }
 
@@ -128,7 +138,12 @@ class AppConfigTest {
             () -> assertEquals(1, config.wsMaxConnectionsPerUser()),
             () -> assertEquals(300, config.wsIdleTimeoutSeconds()),
             () -> assertEquals(65536, config.wsMaxFrameBytes()),
-            () -> assertEquals(262144, config.wsMaxMessageBytes())
+            () -> assertEquals(262144, config.wsMaxMessageBytes()),
+            () -> assertEquals("none", config.externalDeliveryProvider()),
+            () -> assertEquals(5, config.externalDeliveryMaxAttempts()),
+            () -> assertEquals(10000, config.externalDeliveryAttemptTimeoutMs()),
+            () -> assertEquals(1000, config.externalDeliveryBackoffMs()),
+            () -> assertEquals("Notifications", config.emailFromName())
         );
     }
 
@@ -279,6 +294,40 @@ class AppConfigTest {
             () -> AppConfig.fromEnvironment(env));
 
         assertTrue(error.getMessage().contains("APP_ENV=qa"), error.getMessage());
+    }
+
+    @Test
+    void resendProviderRequiresItsCredentials() {
+        Map<String, String> env = EnvFixtures.production();
+        env.put("EXTERNAL_DELIVERY_PROVIDER", "resend");
+
+        ConfigurationException error = assertThrows(ConfigurationException.class,
+            () -> AppConfig.fromEnvironment(env));
+
+        assertMentions(error, "RESEND_API_KEY", "EMAIL_FROM_ADDRESS");
+        assertFalse(error.getMessage().contains("test-key"), "secrets are never echoed");
+    }
+
+    @Test
+    void fcmProviderRequiresItsConfiguration() {
+        Map<String, String> env = EnvFixtures.production();
+        env.put("EXTERNAL_DELIVERY_PROVIDER", "fcm");
+
+        ConfigurationException error = assertThrows(ConfigurationException.class,
+            () -> AppConfig.fromEnvironment(env));
+
+        assertMentions(error, "FCM_PROJECT_ID", "FCM_VAPID_PUBLIC_KEY");
+    }
+
+    @Test
+    void rejectsUnknownExternalDeliveryProvider() {
+        Map<String, String> env = EnvFixtures.production();
+        env.put("EXTERNAL_DELIVERY_PROVIDER", "both");
+
+        ConfigurationException error = assertThrows(ConfigurationException.class,
+            () -> AppConfig.fromEnvironment(env));
+
+        assertMentions(error, "EXTERNAL_DELIVERY_PROVIDER");
     }
 
     private static void assertMentions(ConfigurationException error, String... variables) {

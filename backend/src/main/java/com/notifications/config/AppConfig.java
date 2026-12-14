@@ -60,7 +60,17 @@ public record AppConfig(
     int wsMaxConnectionsPerUser,
     int wsIdleTimeoutSeconds,
     long wsMaxFrameBytes,
-    long wsMaxMessageBytes
+    long wsMaxMessageBytes,
+    String externalDeliveryProvider,
+    int externalDeliveryMaxAttempts,
+    int externalDeliveryAttemptTimeoutMs,
+    int externalDeliveryBackoffMs,
+    String resendApiKey,
+    String emailFromAddress,
+    String emailFromName,
+    String emailReplyTo,
+    String fcmProjectId,
+    String fcmVapidPublicKey
 ) {
 
     public static AppConfig fromEnvironment(Map<String, String> source) {
@@ -261,6 +271,42 @@ public record AppConfig(
         long wsMaxMessageBytes = integer(errors, env, "WS_MAX_MESSAGE_BYTES", 262144, 1,
             Integer.MAX_VALUE, false, cloud);
 
+        // 006: exactly one external provider. Local defaults to none (release-first);
+        // cloud must state it explicitly so a forgotten value never silently delivers.
+        String externalDeliveryProvider = resolve(errors, env, "EXTERNAL_DELIVERY_PROVIDER",
+            "none", local, cloud);
+        requireEnum(errors, "EXTERNAL_DELIVERY_PROVIDER", externalDeliveryProvider,
+            List.of("none", "resend", "fcm"));
+        int externalDeliveryMaxAttempts = integer(errors, env,
+            "EXTERNAL_DELIVERY_MAX_ATTEMPTS", 5, 1, 10, false, cloud);
+        int externalDeliveryAttemptTimeoutMs = integer(errors, env,
+            "EXTERNAL_DELIVERY_ATTEMPT_TIMEOUT_MS", 10000, 1000, 30000, false, cloud);
+        int externalDeliveryBackoffMs = integer(errors, env,
+            "EXTERNAL_DELIVERY_BACKOFF_MS", 1000, 100, 60000, false, cloud);
+        String resendApiKey = value(env, "RESEND_API_KEY", "");
+        String emailFromAddress = value(env, "EMAIL_FROM_ADDRESS", "");
+        String emailFromName = value(env, "EMAIL_FROM_NAME", "Notifications");
+        String emailReplyTo = value(env, "EMAIL_REPLY_TO", "");
+        String fcmProjectId = value(env, "FCM_PROJECT_ID", "");
+        String fcmVapidPublicKey = value(env, "FCM_VAPID_PUBLIC_KEY", "");
+        if ("resend".equals(externalDeliveryProvider)) {
+            requirePresent(errors, "RESEND_API_KEY", resendApiKey);
+            requirePresent(errors, "EMAIL_FROM_ADDRESS", emailFromAddress);
+            if (cloud) {
+                rejectPlaceholder(errors, "RESEND_API_KEY", resendApiKey);
+                rejectPlaceholder(errors, "EMAIL_FROM_ADDRESS", emailFromAddress);
+                if (isLocalHost(emailFromAddress)) {
+                    errors.add("EMAIL_FROM_ADDRESS must not point to localhost");
+                }
+            }
+        } else if ("fcm".equals(externalDeliveryProvider)) {
+            requirePresent(errors, "FCM_PROJECT_ID", fcmProjectId);
+            requirePresent(errors, "FCM_VAPID_PUBLIC_KEY", fcmVapidPublicKey);
+            if (cloud) {
+                rejectPlaceholder(errors, "FCM_PROJECT_ID", fcmProjectId);
+            }
+        }
+
         if (!errors.messages.isEmpty()) {
             throw new ConfigurationException(appEnv, errors.messages);
         }
@@ -276,7 +322,10 @@ public record AppConfig(
             otelServiceVersion, otelTracesSampler, otelExporterOtlpTimeoutMs,
             otelBspMaxQueueSize, rateLimitRequestsPerMinute, rateLimitIpRequestsPerMinute,
             rateLimitBurst, wsHandshakeRatePerMinute, wsMaxConnectionsPerUser,
-            wsIdleTimeoutSeconds, wsMaxFrameBytes, wsMaxMessageBytes);
+            wsIdleTimeoutSeconds, wsMaxFrameBytes, wsMaxMessageBytes,
+            externalDeliveryProvider, externalDeliveryMaxAttempts,
+            externalDeliveryAttemptTimeoutMs, externalDeliveryBackoffMs, resendApiKey,
+            emailFromAddress, emailFromName, emailReplyTo, fcmProjectId, fcmVapidPublicKey);
     }
 
     private static String resolve(Errors errors, Map<String, String> env, String key,

@@ -53,4 +53,34 @@ public class PersistDeliveryActivity implements PersistDeliveryActivityIntf {
         }
         log.info(status, "notificationId", notificationId, "error", errorMessage);
     }
+
+    @Override
+    public void persistExternalDelivered(String notificationId, String providerMessageId) {
+        if (repository == null) {
+            return;
+        }
+        boolean written = repository.markExternalDelivered(
+                UUID.fromString(notificationId), providerMessageId)
+            .toCompletionStage().toCompletableFuture().join();
+        if (written) {
+            MetricsRegistry.instance().incrementNotifications("delivered");
+        }
+        log.info("external_delivered", "notificationId", notificationId);
+    }
+
+    @Override
+    public void persistExternalFailed(String notificationId, String errorCode,
+                                      String errorMessage) {
+        if (repository == null) {
+            return;
+        }
+        boolean written = repository.markExternalFailed(
+                UUID.fromString(notificationId), errorCode, errorMessage)
+            .toCompletionStage().toCompletableFuture().join();
+        if (written) {
+            MetricsRegistry.instance().incrementNotifications("failed");
+        }
+        log.info("external_failed", "notificationId", notificationId,
+            "errorCode", errorCode);
+    }
 }

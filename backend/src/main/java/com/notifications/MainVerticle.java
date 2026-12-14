@@ -19,6 +19,10 @@ import com.notifications.persistence.WebSocketPresenceRepository;
 import com.notifications.ratelimit.TokenBucketRateLimiter;
 import com.notifications.temporal.NotificationDeliveryWorkflowImpl;
 import com.notifications.temporal.activities.*;
+import com.notifications.delivery.providers.ProviderFactory;
+import com.notifications.identity.IdentityEmailResolver;
+import com.notifications.identity.IdentityPlatformEmailResolver;
+import com.notifications.persistence.DeliveryDestinationRepository;
 import com.notifications.websocket.WebSocketSessionManager;
 
 import io.vertx.core.AbstractVerticle;
@@ -195,6 +199,7 @@ public class MainVerticle extends AbstractVerticle {
         WebSocketSessionManager sessionManager =
             new WebSocketSessionManager(vertx, presence, instanceId);
         NotificationRepository repository = new NotificationRepository(source);
+        DeliveryDestinationRepository destinations = new DeliveryDestinationRepository(source);
 
         boolean apiRole = "api".equals(config.serviceRole()) || "all".equals(config.serviceRole());
         boolean workerRole = "worker".equals(config.serviceRole())
@@ -208,7 +213,7 @@ public class MainVerticle extends AbstractVerticle {
                 return;
             }
             deliveryBus = busAr.result();
-            startWorkerAndApi(config, repository, presence, sessionManager,
+            startWorkerAndApi(config, repository, destinations, presence, sessionManager,
                 workflowClient, apiRole, workerRole, startPromise);
         });
     }
@@ -227,6 +232,7 @@ public class MainVerticle extends AbstractVerticle {
     }
 
     private void startWorkerAndApi(AppConfig config, NotificationRepository repository,
+                                   DeliveryDestinationRepository destinations,
                                    WebSocketPresenceRepository presence,
                                    WebSocketSessionManager sessionManager,
                                    WorkflowClient workflowClient, boolean apiRole,
@@ -249,11 +255,29 @@ public class MainVerticle extends AbstractVerticle {
                 Worker worker = factory.newWorker("notification-delivery-task-queue",
                     workerOptions);
                 worker.registerWorkflowImplementationTypes(NotificationDeliveryWorkflowImpl.class);
+                ProviderFactory providerFactory = ProviderFactory.fromConfig(config, vertx);
+                log.info("provider_configuration_changed",
+                    "provider", config.externalDeliveryProvider());
+                IdentityEmailResolver identityResolver = null;
+                if ("resend".equals(config.externalDeliveryProvider())) {
+                    String projectId = config.fcmProjectId().isBlank()
+                        ? config.authAudience() : config.fcmProjectId();
+                    identityResolver = new IdentityPlatformEmailResolver(
+                        java.net.http.HttpClient.newBuilder()
+                            .connectTimeout(Duration.ofMillis(
+                                config.externalDeliveryAttemptTimeoutMs()))
+                            .build(),
+                        projectId,
+                        IdentityPlatformEmailResolver.applicationDefaultCredentials(),
+                        Duration.ofMillis(config.externalDeliveryAttemptTimeoutMs()));
+                }
                 worker.registerActivitiesImplementations(
                     new CheckConnectionActivity(presence),
                     new PushWebSocketActivity(deliveryBus, repository),
                     new PersistDeliveryActivity(repository),
-                    new RetryWithBackoffActivity(config.retryInitialBackoffMs())
+                    new RetryWithBackoffActivity(config.retryInitialBackoffMs()),
+                    new SendExternalNotificationActivity(providerFactory, destinations,
+                        identityResolver)
                 );
                 factory.start();
                 workerFactory = factory;
@@ -288,7 +312,9 @@ public class MainVerticle extends AbstractVerticle {
             NotificationVerticle apiVerticle = new NotificationVerticle(
                 repository, sessionManager, workflowClient,
                 config.httpPort(), config.shutdownGraceSeconds(),
-                authHandler, corsPolicy, rateLimiter, serverOptions
+                authHandler, corsPolicy, rateLimiter, serverOptions,
+                config.externalDeliveryProvider(), destinations,
+                config.externalDeliveryMaxAttempts()
             );
             new DeliveryConsumer(repository, sessionManager, deliveryBus,
                 config.pubsubTopic()).start().onComplete(consumerAr -> {

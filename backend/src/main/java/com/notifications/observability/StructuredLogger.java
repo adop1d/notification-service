@@ -90,7 +90,9 @@ public class StructuredLogger {
         return lower.equals("userid") || lower.equals("user_id") || lower.equals("email")
             || lower.equals("displayname") || lower.equals("display_name")
             || lower.equals("title") || lower.equals("body")
-            || lower.equals("authorization") || lower.equals("cookie")
+            || lower.equals("destination") || lower.equals("destination_value")
+            || lower.equals("recipient") || lower.equals("authorization")
+            || lower.equals("cookie")
             || lower.equals("idempotency-key") || lower.equals("idempotency_key")
             || lower.endsWith("_password") || lower.endsWith("_secret")
             || lower.contains("token");

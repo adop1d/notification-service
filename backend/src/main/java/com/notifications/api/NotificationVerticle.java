@@ -5,9 +5,11 @@ import com.notifications.observability.StructuredLogger;
 import com.notifications.observability.Telemetry;
 import com.notifications.auth.AuthException;
 import com.notifications.auth.AuthHandler;
+import com.notifications.auth.AuthContext;
 import com.notifications.ratelimit.RateLimitDecision;
 import com.notifications.ratelimit.TokenBucketRateLimiter;
 import com.notifications.persistence.NotificationRepository;
+import com.notifications.persistence.DeliveryDestinationRepository;
 import com.notifications.websocket.WebSocketSessionManager;
 import com.notifications.temporal.NotificationDeliveryWorkflow;
 import com.notifications.temporal.NotificationDeliveryInput;
@@ -56,6 +58,9 @@ import java.util.stream.Collectors;
 public class NotificationVerticle extends AbstractVerticle {
 
     private static final int DEFAULT_MAX_ATTEMPTS = 12;
+    private static final int MAX_EXTERNAL_BODY = 4000;
+    private static final java.util.Set<String> CHANNELS =
+        java.util.Set.of("websocket", "email", "webpush");
 
     private final NotificationRepository repository;
     private final WorkflowClient workflowClient;
@@ -66,7 +71,9 @@ public class NotificationVerticle extends AbstractVerticle {
     private final CorsPolicy cors;
     private final TokenBucketRateLimiter rateLimiter;
     private final HttpServerOptions serverOptions;
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final String activeProvider;
+    private final DeliveryDestinationRepository destinations;
+    private final int externalMaxAttempts;    private final ObjectMapper mapper = new ObjectMapper();
     private final StructuredLogger log = new StructuredLogger("notification-api");
     private HttpServer server;
     private Buffer openApiContract;
@@ -99,6 +106,21 @@ public class NotificationVerticle extends AbstractVerticle {
                                 CorsPolicy cors,
                                 TokenBucketRateLimiter rateLimiter,
                                 HttpServerOptions serverOptions) {
+        this(repository, sessionManager, workflowClient, httpPort, shutdownGraceSeconds,
+            auth, cors, rateLimiter, serverOptions, null, null, 5);
+    }
+
+    public NotificationVerticle(NotificationRepository repository,
+                                WebSocketSessionManager sessionManager,
+                                WorkflowClient workflowClient,
+                                int httpPort, int shutdownGraceSeconds,
+                                AuthHandler auth,
+                                CorsPolicy cors,
+                                TokenBucketRateLimiter rateLimiter,
+                                HttpServerOptions serverOptions,
+                                String activeProvider,
+                                DeliveryDestinationRepository destinations,
+                                int externalMaxAttempts) {
         this.repository = repository;
         this.sessionManager = sessionManager;
         this.workflowClient = workflowClient;
@@ -108,6 +130,9 @@ public class NotificationVerticle extends AbstractVerticle {
         this.cors = cors;
         this.rateLimiter = rateLimiter;
         this.serverOptions = serverOptions;
+        this.activeProvider = activeProvider == null ? "none" : activeProvider;
+        this.destinations = destinations;
+        this.externalMaxAttempts = externalMaxAttempts;
     }
 
     @Override
@@ -139,6 +164,15 @@ public class NotificationVerticle extends AbstractVerticle {
         withRestGuards(router.get("/api/v1/notifications/stats"), this::stats);
         withRestGuards(router.get("/api/v1/notifications/:id"), this::getNotification);
         withRestGuards(router.delete("/api/v1/notifications/:id"), this::cancelNotification);
+
+        // 006: destination consent routes.
+        withRestGuards(router.get("/api/v1/delivery-destinations"), this::listDestinations);
+        withRestGuards(router.put("/api/v1/delivery-destinations/email"), this::putEmailConsent);
+        withRestGuards(router.delete("/api/v1/delivery-destinations/email"), this::deleteEmail);
+        withRestGuards(router.put("/api/v1/delivery-destinations/webpush"),
+            this::putWebPushToken);
+        withRestGuards(router.delete("/api/v1/delivery-destinations/webpush"),
+            this::deleteWebPush);
 
         // WebSocket route
         io.vertx.ext.web.Route websocket = router.get("/ws/notifications");
@@ -314,9 +348,21 @@ public class NotificationVerticle extends AbstractVerticle {
                 return;
             }
             String channel = req.channel() != null ? req.channel() : "websocket";
-            if (!"websocket".equals(channel)) {
-                sendError(rc, 400, "channel must be 'websocket'");
+            if (!CHANNELS.contains(channel)) {
+                sendError(rc, 400, "channel must be websocket, email, or webpush");
                 return;
+            }
+            if (!"websocket".equals(channel)) {
+                if ("none".equals(activeProvider)) {
+                    sendError(rc, 400, "channel_not_active",
+                        channel + " channel is not active in this deployment");
+                    return;
+                }
+                if (req.body().length() > MAX_EXTERNAL_BODY) {
+                    sendError(rc, 400, "payload_too_large",
+                        "body exceeds the external channel limit");
+                    return;
+                }
             }
 
             String idempotencyKey = rc.request().getHeader("Idempotency-Key");
@@ -326,33 +372,64 @@ public class NotificationVerticle extends AbstractVerticle {
                 return;
             }
 
-            if (idempotencyKey == null) {
-                insertAndStart(rc, req, scheduledAt, channel, null);
+            if (!"websocket".equals(channel)) {
+                requireDestination(rc, req, scheduledAt, channel, idempotencyKey);
                 return;
             }
-
-            repository.findByUserIdAndIdempotencyKey(req.userId(), idempotencyKey)
-                .onComplete(ar -> {
-                    if (ar.failed()) {
-                        sendError(rc, 500, "Query failed: " + ar.cause().getMessage());
-                    } else if (ar.result().isPresent()) {
-                        sendJson(rc, 200, toResponse(ar.result().get()));
-                    } else {
-                        insertAndStart(rc, req, scheduledAt, channel, idempotencyKey);
-                    }
-                });
+            continueSchedule(rc, req, scheduledAt, channel, idempotencyKey);
         } catch (Exception e) {
             sendError(rc, 400, "Invalid request body: " + e.getMessage());
         }
+    }
+
+    private void continueSchedule(RoutingContext rc, ScheduleRequest req, Instant scheduledAt,
+                                  String channel, String idempotencyKey) {
+        if (idempotencyKey == null) {
+            insertAndStart(rc, req, scheduledAt, channel, null);
+            return;
+        }
+
+        repository.findByUserIdAndIdempotencyKey(req.userId(), idempotencyKey)
+            .onComplete(ar -> {
+                if (ar.failed()) {
+                    sendError(rc, 500, "Query failed: " + ar.cause().getMessage());
+                } else if (ar.result().isPresent()) {
+                    sendJson(rc, 200, toResponse(ar.result().get()));
+                } else {
+                    insertAndStart(rc, req, scheduledAt, channel, idempotencyKey);
+                }
+            });
+    }
+
+    /** External channels require an active consented destination at schedule time. */
+    private void requireDestination(RoutingContext rc, ScheduleRequest req, Instant scheduledAt,
+                                    String channel, String idempotencyKey) {
+        if (destinations == null) {
+            sendError(rc, 409, "consent_required",
+                "no destination registry is available");
+            return;
+        }
+        destinations.findActive(req.userId(), channel).onComplete(ar -> {
+            if (ar.failed()) {
+                sendError(rc, 500, "Destination query failed");
+            } else if (ar.result().isEmpty()) {
+                sendError(rc, 409, "consent_required",
+                    "opt in to " + channel + " delivery before scheduling");
+            } else {
+                continueSchedule(rc, req, scheduledAt, channel, idempotencyKey);
+            }
+        });
     }
 
     private void insertAndStart(RoutingContext rc, ScheduleRequest req, Instant scheduledAt,
                                 String channel, String idempotencyKey) {
         UUID id = UUID.randomUUID();
         String temporalWorkflowId = "notification-" + id;
+        int maxAttempts = "websocket".equals(channel)
+            ? DEFAULT_MAX_ATTEMPTS : externalMaxAttempts;
 
         repository.insert(id, req.userId(), req.title(), req.body(),
-            scheduledAt, channel, temporalWorkflowId, idempotencyKey)
+            scheduledAt, channel, maxAttempts, temporalWorkflowId, idempotencyKey)
             .onComplete(ar -> {
                 if (ar.failed()) {
                     sendError(rc, 500, "Failed to persist notification: " + ar.cause().getMessage());
@@ -374,12 +451,13 @@ public class NotificationVerticle extends AbstractVerticle {
                     }
                     return;
                 }
-                startWorkflow(rc, id, temporalWorkflowId, req, scheduledAt, channel);
+                startWorkflow(rc, id, temporalWorkflowId, req, scheduledAt, channel, maxAttempts);
             });
     }
 
     private void startWorkflow(RoutingContext rc, UUID id, String temporalWorkflowId,
-                               ScheduleRequest req, Instant scheduledAt, String channel) {
+                               ScheduleRequest req, Instant scheduledAt, String channel,
+                               int maxAttempts) {
         if (workflowClient == null) {
             repository.delete(id).onComplete(ignored ->
                 sendError(rc, 503,
@@ -394,7 +472,7 @@ public class NotificationVerticle extends AbstractVerticle {
             NotificationDeliveryWorkflow.class, options);
         NotificationDeliveryInput input = new NotificationDeliveryInput(
             id.toString(), req.userId(), scheduledAt, req.title(), req.body(),
-            DEFAULT_MAX_ATTEMPTS);
+            channel, maxAttempts);
 
         // WorkflowStub.start() returns immediately; run it off the event loop so
         // the gRPC call cannot block the HTTP server.
@@ -406,8 +484,8 @@ public class NotificationVerticle extends AbstractVerticle {
                 NotificationRepository.NotificationRow row =
                     new NotificationRepository.NotificationRow(
                         id, req.userId(), req.title(), req.body(), scheduledAt,
-                        "scheduled", channel, 0, DEFAULT_MAX_ATTEMPTS,
-                        Instant.now(), null, null, temporalWorkflowId);
+                        "scheduled", channel, 0, maxAttempts,
+                        Instant.now(), null, null, temporalWorkflowId, null, null);
                 log.info("scheduled", "notificationId", id, "userId", req.userId(),
                     "scheduledAt", scheduledAt);
                 MetricsRegistry.instance().incrementNotifications("scheduled");
@@ -426,6 +504,160 @@ public class NotificationVerticle extends AbstractVerticle {
                 });
             }
         });
+    }
+
+    /* ---------- delivery destinations (006) ---------- */
+    private void listDestinations(RoutingContext rc) {
+        String userId = rc.request().getParam("userId");
+        if (userId == null || userId.isBlank()) {
+            sendError(rc, 400, "userId is required");
+            return;
+        }
+        if (!allowSelf(rc, userId)) {
+            return;
+        }
+        if (destinations == null) {
+            sendError(rc, 503, "destination registry is unavailable");
+            return;
+        }
+        Future<java.util.Optional<DeliveryDestinationRepository.DestinationRow>> email =
+            destinations.findActive(userId, "email");
+        Future<java.util.Optional<DeliveryDestinationRepository.DestinationRow>> push =
+            destinations.findActive(userId, "webpush");
+        Future.all(email, push).onComplete(ar -> {
+            if (ar.failed()) {
+                sendError(rc, 500, "Destination query failed");
+                return;
+            }
+            ObjectNode response = mapper.createObjectNode();
+            var list = response.putArray("destinations");
+            if (email.result().isPresent()) {
+                list.add(masked(email.result().get()));
+            }
+            if (push.result().isPresent()) {
+                list.add(masked(push.result().get()));
+            }
+            sendJson(rc, 200, response);
+        });
+    }
+
+    private ObjectNode masked(DeliveryDestinationRepository.DestinationRow row) {
+        ObjectNode node = mapper.createObjectNode();
+        node.put("channel", row.channel());
+        node.put("status", row.status());
+        node.put("displayHint", row.displayHint());
+        node.put("consentedAt", row.consentedAt() != null
+            ? row.consentedAt().toString() : null);
+        return node;
+    }
+
+    private void putEmailConsent(RoutingContext rc) {
+        if (destinations == null || !"resend".equals(activeProvider)) {
+            sendError(rc, 409, "channel_not_active",
+                "email channel is not active in this deployment");
+            return;
+        }
+        if (!consentGiven(rc)) {
+            sendError(rc, 400, "consent must be true");
+            return;
+        }
+        AuthContext context = auth == null ? null : AuthHandler.context(rc);
+        if (context == null || context.email() == null || context.email().isBlank()
+            || !Boolean.TRUE.equals(context.emailVerified())) {
+            sendError(rc, 409, "destination_unverified",
+                "the authenticated identity has no verified email");
+            return;
+        }
+        destinations.upsertEmailConsent(context.subject(), context.email())
+            .onComplete(ar -> {
+                if (ar.failed()) {
+                    sendError(rc, 500, "Failed to record email consent");
+                } else {
+                    sendJson(rc, 200, masked(ar.result()));
+                }
+            });
+    }
+
+    private void deleteEmail(RoutingContext rc) {
+        revoke(rc, "email");
+    }
+
+    private void putWebPushToken(RoutingContext rc) {
+        if (destinations == null || !"fcm".equals(activeProvider)) {
+            sendError(rc, 409, "channel_not_active",
+                "web push channel is not active in this deployment");
+            return;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode body =
+                mapper.readTree(rc.getBodyAsString());
+            if (!body.path("consent").asBoolean(false)) {
+                sendError(rc, 400, "consent must be true");
+                return;
+            }
+            String token = body.path("token").asText("");
+            if (token.isBlank() || token.length() > 4096) {
+                sendError(rc, 400, "token must be 1-4096 characters");
+                return;
+            }
+            AuthContext context = auth == null ? null : AuthHandler.context(rc);
+            String userId = context != null ? context.subject() : body.path("userId").asText("");
+            if (userId == null || userId.isBlank()) {
+                sendError(rc, 401, "authenticated user is required");
+                return;
+            }
+            destinations.upsertWebPushToken(userId, token).onComplete(ar -> {
+                if (ar.failed()) {
+                    sendError(rc, 500, "Failed to register web push token");
+                } else {
+                    sendJson(rc, 200, masked(ar.result()));
+                }
+            });
+        } catch (Exception e) {
+            sendError(rc, 400, "Invalid request body");
+        }
+    }
+
+    private void deleteWebPush(RoutingContext rc) {
+        revoke(rc, "webpush");
+    }
+
+    private void revoke(RoutingContext rc, String channel) {
+        if (destinations == null) {
+            sendError(rc, 503, "destination registry is unavailable");
+            return;
+        }
+        String userId = rc.request().getParam("userId");
+        if (userId == null || userId.isBlank()) {
+            AuthContext context = auth == null ? null : AuthHandler.context(rc);
+            userId = context == null ? null : context.subject();
+        }
+        if (userId == null || userId.isBlank()) {
+            sendError(rc, 400, "userId is required");
+            return;
+        }
+        if (!allowSelf(rc, userId)) {
+            return;
+        }
+        String finalUserId = userId;
+        destinations.revoke(userId, channel).onComplete(ar -> {
+            if (ar.failed()) {
+                sendError(rc, 500, "Failed to revoke destination");
+            } else if (!ar.result()) {
+                sendError(rc, 404, "No " + channel + " destination exists");
+            } else {
+                log.info("destination_revoked", "userId", finalUserId, "channel", channel);
+                rc.response().setStatusCode(204).end();
+            }
+        });
+    }
+
+    private boolean consentGiven(RoutingContext rc) {
+        try {
+            return mapper.readTree(rc.getBodyAsString()).path("consent").asBoolean(false);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /* ---------- GET list ---------- */
@@ -700,13 +932,22 @@ public class NotificationVerticle extends AbstractVerticle {
         n.put("deliveredAt", r.deliveredAt() != null ? r.deliveredAt().toString() : null);
         n.put("errorMessage", r.errorMessage());
         n.put("temporalWorkflowId", r.temporalWorkflowId());
+        n.put("errorCode", r.errorCode());
+        n.put("providerMessageId", r.providerMessageId());
         return n;
     }
 
     private void sendError(RoutingContext rc, int status, String message) {
+        sendError(rc, status, null, message);
+    }
+
+    private void sendError(RoutingContext rc, int status, String errorCode, String message) {
         try {
             ObjectNode n = mapper.createObjectNode();
             n.put("error", message);
+            if (errorCode != null) {
+                n.put("errorCode", errorCode);
+            }
             rc.response().setStatusCode(status)
                 .putHeader("Content-Type", "application/json")
                 .end(n.toString());

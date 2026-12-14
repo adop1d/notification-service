@@ -1,9 +1,13 @@
 openapi: 3.0.3
 info:
   title: Notification API
-  version: 1.2.0
+  version: 1.3.0
   description: |
     Scheduled notifications with durable Temporal orchestration and WebSocket delivery.
+
+    Version 1.3 is additive over 1.2: it adds external delivery channels (`email`,
+    `webpush`), delivery-destination consent routes, and stable external error codes.
+    Every existing path, request field, success status, and success payload is preserved.
 
     Version 1.2 preserves every v1.1 path, request field, success status, and success payload.
     It adds the production security contract:
@@ -203,6 +207,149 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/RateLimited'
+  /delivery-destinations:
+    get:
+      summary: List the caller's delivery destinations
+      description: |
+        Returns one entry per channel the caller has configured. Only masked
+        destination hints are returned; stored emails and push tokens are never
+        exposed. `userId` is always the authenticated subject.
+      parameters:
+        - name: userId
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Must equal the authenticated token subject.
+      responses:
+        '200':
+          description: Delivery destinations for the caller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryDestinationList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /delivery-destinations/email:
+    put:
+      summary: Opt in to email delivery
+      description: |
+        Records consent to email delivery using the verified email from the
+        authenticated identity token. An arbitrary email address is not accepted.
+        Returns `409` when the identity has no verified email or when the
+        deployment does not have Resend active.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailConsentRequest'
+      responses:
+        '200':
+          description: Email destination active
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryDestination'
+        '400':
+          description: Malformed request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Unverified identity email or inactive email channel
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    delete:
+      summary: Revoke email delivery consent
+      parameters:
+        - name: userId
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Defaults to the authenticated subject when omitted.
+      responses:
+        '204':
+          description: Email destination revoked; pending email notifications fail with `destination_revoked`
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No email destination exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /delivery-destinations/webpush:
+    put:
+      summary: Register or refresh the web push destination
+      description: |
+        Stores the FCM registration token obtained by the browser after the user
+        grants notification permission and explicitly opts in. The token is a
+        protected value and is never returned. A refresh replaces the previous
+        active token for the user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebPushRegistrationRequest'
+      responses:
+        '200':
+          description: Web push destination active
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryDestination'
+        '400':
+          description: Malformed or oversized token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Inactive web push channel or consent not provided
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    delete:
+      summary: Revoke web push consent and delete the token
+      parameters:
+        - name: userId
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Defaults to the authenticated subject when omitted.
+      responses:
+        '204':
+          description: Web push destination revoked; pending web push notifications fail with `destination_revoked`
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No web push destination exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 x-websocket-auth:
   endpoint: /ws/notifications?userId={userId}
   protocol: bearer
@@ -260,7 +407,7 @@ components:
   schemas:
     ScheduleRequest:
       type: object
-      required: [userId, title, body, scheduledAt, channel]
+      required: [userId, title, body, scheduledAt]
       properties:
         userId:
           type: string
@@ -280,7 +427,12 @@ components:
         channel:
           type: string
           default: websocket
-          enum: [websocket]
+          enum: [websocket, email, webpush]
+          description: |
+            `websocket` is the default and is always accepted. `email` is
+            accepted only when Resend is the active provider and the caller has
+            an active consented destination. `webpush` is accepted only when FCM
+            is active and the caller has an active registration token.
     NotificationResponse:
       type: object
       properties:
@@ -301,6 +453,7 @@ components:
           enum: [scheduled, sending, delivered, failed, undelivered, cancelled]
         channel:
           type: string
+          enum: [websocket, email, webpush]
         attempts:
           type: integer
         maxAttempts:
@@ -315,6 +468,28 @@ components:
         errorMessage:
           type: string
           nullable: true
+        errorCode:
+          type: string
+          nullable: true
+          description: Stable external-delivery reason; null for WebSocket and success.
+          enum:
+            - channel_not_active
+            - consent_required
+            - destination_missing
+            - destination_unverified
+            - destination_invalid
+            - destination_revoked
+            - identity_lookup_failed
+            - provider_not_active
+            - provider_rejected
+            - provider_auth_failed
+            - provider_rate_limited
+            - provider_unavailable
+            - payload_too_large
+        providerMessageId:
+          type: string
+          nullable: true
+          description: Provider acceptance reference; not a secret.
         temporalWorkflowId:
           type: string
           nullable: true
@@ -355,5 +530,83 @@ components:
         error:
           type: string
           description: Stable, non-sensitive error message.
+        errorCode:
+          type: string
+          nullable: true
+          description: Machine-readable reason when a stable code exists.
+          enum:
+            - channel_not_active
+            - consent_required
+            - destination_missing
+            - destination_unverified
+            - destination_invalid
+            - destination_revoked
+            - identity_lookup_failed
+            - provider_not_active
+            - provider_rejected
+            - provider_auth_failed
+            - provider_rate_limited
+            - provider_unavailable
+            - payload_too_large
       example:
         error: unauthorized
+    DeliveryDestination:
+      type: object
+      required: [channel, status]
+      properties:
+        channel:
+          type: string
+          enum: [email, webpush]
+        status:
+          type: string
+          enum: [active, invalid, revoked]
+        displayHint:
+          type: string
+          nullable: true
+          description: Masked destination, e.g. `a***@example.com` or a token fingerprint.
+        consentedAt:
+          type: string
+          format: date-time
+          nullable: true
+        invalidatedAt:
+          type: string
+          format: date-time
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+    DeliveryDestinationList:
+      type: object
+      required: [destinations]
+      properties:
+        destinations:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryDestination'
+    EmailConsentRequest:
+      type: object
+      required: [consent]
+      properties:
+        consent:
+          type: boolean
+          description: Must be true. The destination is the verified identity email.
+    WebPushRegistrationRequest:
+      type: object
+      required: [token, consent]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: |
+            Opaque FCM registration token obtained by the browser after
+            notification permission. Never logged, returned, or used as a
+            metric label.
+        consent:
+          type: boolean
+          description: Must be true. Indicates explicit opt-in to web push.
+        userAgentFamily:
+          type: string
+          nullable: true
+          maxLength: 64
+          description: Optional coarse browser family for support; no full user agent.

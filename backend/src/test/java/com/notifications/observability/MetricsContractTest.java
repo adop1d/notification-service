@@ -27,6 +27,9 @@ class MetricsContractTest {
         metrics.recordDeliveryLatencyMillis(100);
         metrics.setActiveWebSocketConnections(3);
         metrics.recordEventLoopLagMillis(12);
+        metrics.incrementExternalDelivery("email", "resend", "succeeded", null);
+        metrics.incrementDestinationInvalid("webpush", "unregistered");
+        metrics.recordExternalDeliveryLatencyMillis("email", "resend", 250);
 
         String rendered = metrics.render();
         String again = metrics.render();
@@ -36,7 +39,13 @@ class MetricsContractTest {
         assertTrue(rendered.contains("notifications_total{status=\"delivered\"} 1"));
         assertTrue(rendered.contains("websocket_connections_active 3"));
         assertTrue(rendered.contains("event_loop_lag_seconds 0.012"));
-        assertFalse(rendered.contains("channel="));
+        assertTrue(rendered.contains(
+            "notification_external_delivery_total{channel=\"email\",provider=\"resend\",outcome=\"succeeded\",error_code=\"none\"} 1"));
+        assertTrue(rendered.contains(
+            "notification_destination_invalid_total{channel=\"webpush\",reason=\"unregistered\"} 1"));
+        assertTrue(rendered.contains(
+            "notification_external_delivery_latency_seconds_count{channel=\"email\",provider=\"resend\"} 1"));
+        assertFalse(rendered.contains("notifications_total{channel="));
 
         List<String> buckets = new ArrayList<>();
         Matcher matcher = BUCKET.matcher(rendered);
